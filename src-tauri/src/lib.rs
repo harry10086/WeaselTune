@@ -944,4 +944,117 @@ switches:
 
         let _ = std::fs::remove_dir_all(&temp_dir);
     }
+
+    #[test]
+    fn test_candidate_sorting_and_pin_cand_roundtrip() {
+        let temp_dir = std::env::temp_dir().join(format!(
+            "weaseltune_test_sorting_pin_{}",
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&temp_dir).unwrap();
+        let u_str = temp_dir.to_str().unwrap();
+
+        let default_yaml = r#"schema_list:
+  - schema: rime_ice
+  - schema: double_pinyin_flypy
+"#;
+        std::fs::write(temp_dir.join("default.custom.yaml"), format!("patch:\n  schema_list:\n    - schema: rime_ice\n    - schema: double_pinyin_flypy\n")).unwrap();
+        let _ = default_yaml;
+
+        let ice_schema = r#"schema:
+  schema_id: rime_ice
+  name: 雾凇拼音
+pin_cand_filter:
+  - "d\t的"
+  - "m\t吗 嘛"
+  - "hm\t后面"
+long_word_filter:
+  count: 2
+  idx: 4
+reduce_english_filter:
+  mode: custom
+  idx: 2
+"#;
+        let flypy_schema = r#"schema:
+  schema_id: double_pinyin_flypy
+  name: 小鹤双拼
+pin_cand_filter:
+  - "d\t的"
+reduce_english_filter:
+  mode: custom
+  idx: 2
+"#;
+        std::fs::write(temp_dir.join("rime_ice.schema.yaml"), ice_schema).unwrap();
+        std::fs::write(temp_dir.join("double_pinyin_flypy.schema.yaml"), flypy_schema).unwrap();
+
+        // 1. 测试从 schema.yaml 读取默认置顶与排序参数
+        let ice_state = patcher::get_schema_toggles_and_fuzzy(u_str, "rime_ice");
+        assert!(ice_state.toggles.enable_user_dict);
+        assert!(ice_state.toggles.enable_long_word_filter);
+        assert_eq!(ice_state.toggles.reduce_english_mode, "custom");
+        assert_eq!(
+            ice_state.toggles.pin_cand_rules,
+            vec![
+                patcher::PinCandRule { code: "d".to_string(), candidates: "的".to_string() },
+                patcher::PinCandRule { code: "m".to_string(), candidates: "吗 嘛".to_string() },
+                patcher::PinCandRule { code: "hm".to_string(), candidates: "后面".to_string() },
+            ]
+        );
+
+        // 2. 修改并保存：关闭自动调频、关闭长词优先、英文降权改为 all、自定义置顶规则
+        let mut config = patcher::load_unified_config(u_str);
+        config.rime_ice_toggles.enable_user_dict = false;
+        config.rime_ice_toggles.enable_long_word_filter = false;
+        config.rime_ice_toggles.reduce_english_mode = "all".to_string();
+        config.rime_ice_toggles.pin_cand_rules = vec![
+            patcher::PinCandRule { code: "hm".to_string(), candidates: "号码 后面".to_string() },
+            patcher::PinCandRule { code: "ni hao".to_string(), candidates: "你好 > 拟好".to_string() },
+        ];
+        patcher::save_unified_config(u_str, config).unwrap();
+
+        let ice_custom = std::fs::read_to_string(temp_dir.join("rime_ice.custom.yaml")).unwrap();
+        assert!(ice_custom.contains(r#""translator/enable_user_dict": false"#));
+        assert!(ice_custom.contains(r#""long_word_filter/idx": 9999"#));
+        assert!(ice_custom.contains(r#""reduce_english_filter/mode": all"#));
+        assert!(ice_custom.contains(r#""hm\t号码 后面""#));
+        assert!(ice_custom.contains(r#""ni hao\t你好 > 拟好""#));
+
+        // 双拼不挂载 long_word_filter
+        let flypy_custom = std::fs::read_to_string(temp_dir.join("double_pinyin_flypy.custom.yaml")).unwrap();
+        assert!(flypy_custom.contains(r#""translator/enable_user_dict": false"#));
+        assert!(!flypy_custom.contains("long_word_filter"));
+
+        // 3. 验证往返重载准确还原
+        let reloaded = patcher::load_unified_config(u_str);
+        assert!(!reloaded.rime_ice_toggles.enable_user_dict);
+        assert!(!reloaded.rime_ice_toggles.enable_long_word_filter);
+        assert_eq!(reloaded.rime_ice_toggles.reduce_english_mode, "all");
+        assert_eq!(reloaded.rime_ice_toggles.pin_cand_rules.len(), 2);
+        assert_eq!(reloaded.rime_ice_toggles.pin_cand_rules[0].code, "hm");
+        assert_eq!(reloaded.rime_ice_toggles.pin_cand_rules[0].candidates, "号码 后面");
+
+        // 4. 清空 pin_cand_rules 并设为 none，确保不会回退继承 schema.yaml 默认置顶
+        let mut cleared = reloaded;
+        cleared.rime_ice_toggles.reduce_english_mode = "none".to_string();
+        cleared.rime_ice_toggles.pin_cand_rules = vec![];
+        patcher::save_unified_config(u_str, cleared).unwrap();
+
+        let ice_cleared_yaml = std::fs::read_to_string(temp_dir.join("rime_ice.custom.yaml")).unwrap();
+        assert!(ice_cleared_yaml.contains(r#""pin_cand_filter": []"#));
+        assert!(ice_cleared_yaml.contains(r#""reduce_english_filter/mode": none"#));
+
+        let reloaded_cleared = patcher::load_unified_config(u_str);
+        assert_eq!(reloaded_cleared.rime_ice_toggles.reduce_english_mode, "none");
+        assert!(
+            reloaded_cleared.rime_ice_toggles.pin_cand_rules.is_empty(),
+            "显式清空 pin_cand_filter 后绝不可回退继承 schema.yaml 默认值"
+        );
+        let reloaded_ice_state = patcher::get_schema_toggles_and_fuzzy(u_str, "rime_ice");
+        assert!(reloaded_ice_state.toggles.pin_cand_rules.is_empty());
+
+        let _ = std::fs::remove_dir_all(&temp_dir);
+    }
 }

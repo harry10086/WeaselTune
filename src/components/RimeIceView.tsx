@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useMemo } from 'react';
+import { CandidateSortingCard } from './CandidateSortingCard';
 import { FuzzyPinyinConfig, RimeIceToggles, DictFileInfo, CustomDictItem, SchemaItem, SchemeFeatureItem, SchemaDictMountsInfo, GrammarModelItem } from '../types';
 import {
   Smile,
@@ -2199,6 +2200,13 @@ export const RimeIceView: React.FC<RimeIceViewProps> = ({
           )}
         </div>
       </div>
+
+      <CandidateSortingCard
+        toggles={toggles}
+        isIce={isIce}
+        isIceDoublePinyin={isIceDoublePinyin}
+        updateToggles={updateToggles}
+      />
 
       {/* 新建词库文件模态弹窗 */}
       {newDictModalOpen && (

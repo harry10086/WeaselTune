@@ -269,6 +269,29 @@ pub struct RimeIceToggles {
     // 打字统计 (input_stats.lua)
     #[serde(default)]
     pub enable_typing_stats: bool,
+    // 候选词排序与置顶控制
+    #[serde(default = "default_true")]
+    pub enable_user_dict: bool,
+    #[serde(default = "default_true")]
+    pub enable_long_word_filter: bool,
+    #[serde(default = "default_reduce_english_mode")]
+    pub reduce_english_mode: String,
+    #[serde(default)]
+    pub pin_cand_rules: Vec<PinCandRule>,
+}
+
+#[derive(Debug, Serialize, Deserialize, Clone, PartialEq, Eq)]
+pub struct PinCandRule {
+    pub code: String,
+    pub candidates: String,
+}
+
+fn default_true() -> bool {
+    true
+}
+
+fn default_reduce_english_mode() -> String {
+    "custom".to_string()
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
@@ -319,6 +342,125 @@ impl Default for RimeIceToggles {
             grammar_collocation_max_length: 6,
             grammar_collocation_min_length: 3,
             enable_typing_stats: false,
+            enable_user_dict: true,
+            enable_long_word_filter: true,
+            reduce_english_mode: "custom".to_string(),
+            pin_cand_rules: Vec::new(),
+        }
+    }
+}
+
+fn lookup_yaml_flat_or_path<'a>(
+    root: &'a serde_yaml::Value,
+    flat_key: &str,
+    path: &[&str],
+) -> Option<&'a serde_yaml::Value> {
+    if let Some(v) = root.get(flat_key) {
+        return Some(v);
+    }
+    let mut cur = root;
+    for seg in path {
+        cur = cur.get(*seg)?;
+    }
+    Some(cur)
+}
+
+fn parse_pin_cand_list(seq: &[serde_yaml::Value]) -> Vec<PinCandRule> {
+    let mut rules = Vec::new();
+    for item in seq {
+        if let Some(raw) = item.as_str() {
+            if let Some((code, candidates)) = raw.split_once('\t') {
+                let code_trimmed = code.trim();
+                let cands_trimmed = candidates.trim();
+                if !code_trimmed.is_empty() {
+                    rules.push(PinCandRule {
+                        code: code_trimmed.to_string(),
+                        candidates: cands_trimmed.to_string(),
+                    });
+                }
+            }
+        }
+    }
+    rules
+}
+
+fn detect_sorting_and_pin_from_val(
+    root: &serde_yaml::Value,
+    toggles: &mut RimeIceToggles,
+    has_custom_pin: &mut bool,
+    is_custom: bool,
+) {
+    if let Some(v) = lookup_yaml_flat_or_path(root, "translator/enable_user_dict", &["translator", "enable_user_dict"]) {
+        if let Some(b) = v.as_bool() {
+            toggles.enable_user_dict = b;
+        }
+    }
+    if let Some(v) = lookup_yaml_flat_or_path(root, "long_word_filter/idx", &["long_word_filter", "idx"]) {
+        if let Some(idx) = v.as_i64() {
+            toggles.enable_long_word_filter = idx < 100;
+        } else if let Some(idx) = v.as_u64() {
+            toggles.enable_long_word_filter = idx < 100;
+        }
+    }
+    if let Some(v) = lookup_yaml_flat_or_path(root, "reduce_english_filter/mode", &["reduce_english_filter", "mode"]) {
+        if let Some(mode) = v.as_str() {
+            let m = mode.trim();
+            if matches!(m, "custom" | "all" | "none") {
+                toggles.reduce_english_mode = m.to_string();
+            }
+        }
+    }
+    if let Some(serde_yaml::Value::Sequence(seq)) = root.get("pin_cand_filter") {
+        if is_custom || !*has_custom_pin {
+            toggles.pin_cand_rules = parse_pin_cand_list(seq);
+            if is_custom {
+                *has_custom_pin = true;
+            }
+        }
+    }
+}
+
+fn append_sorting_and_pin_patch(
+    yaml: &mut String,
+    toggles: &RimeIceToggles,
+    include_long_word_filter: bool,
+    include_reduce_english_and_pin: bool,
+) {
+    yaml.push_str(&format!(
+        "  \"translator/enable_user_dict\": {}\n",
+        if toggles.enable_user_dict { "true" } else { "false" }
+    ));
+    if include_long_word_filter {
+        if toggles.enable_long_word_filter {
+            yaml.push_str("  \"long_word_filter/count\": 2\n");
+            yaml.push_str("  \"long_word_filter/idx\": 4\n");
+        } else {
+            yaml.push_str("  \"long_word_filter/idx\": 9999\n");
+        }
+    }
+    if include_reduce_english_and_pin {
+        let mode = match toggles.reduce_english_mode.as_str() {
+            "all" => "all",
+            "none" => "none",
+            _ => "custom",
+        };
+        yaml.push_str(&format!("  \"reduce_english_filter/mode\": {}\n", mode));
+        let valid_rules: Vec<&PinCandRule> = toggles
+            .pin_cand_rules
+            .iter()
+            .filter(|r| !r.code.trim().is_empty() && !r.candidates.trim().is_empty())
+            .collect();
+        if valid_rules.is_empty() {
+            yaml.push_str("  \"pin_cand_filter\": []\n");
+        } else {
+            yaml.push_str("  \"pin_cand_filter\":\n");
+            for rule in valid_rules {
+                yaml.push_str(&format!(
+                    "    - \"{}\\t{}\"\n",
+                    yaml_escape_str(rule.code.trim()),
+                    yaml_escape_str(rule.candidates.trim())
+                ));
+            }
         }
     }
 }
@@ -2700,6 +2842,7 @@ pub fn get_schema_toggles_and_fuzzy(user_dir: &str, schema_id: &str) -> SchemaSt
     let u_path = Path::new(user_dir);
     let mut fuzzy = FuzzyPinyinConfig::default();
     let mut toggles = RimeIceToggles::default();
+    let mut has_custom_pin = false;
 
     let detect_any_switch = |val: &serde_yaml::Value, names: &[&str]| -> Option<bool> {
         for name in names {
@@ -2762,6 +2905,8 @@ pub fn get_schema_toggles_and_fuzzy(user_dir: &str, schema_id: &str) -> SchemaSt
                     if text.contains("derive/uan$/uang/") { fuzzy.uan_uang = true; }
                     if text.contains("derive/ong$/on/") || text.contains("derive/uen$/un/") { fuzzy.common_typos = true; }
                 }
+
+                detect_sorting_and_pin_from_val(&val, &mut toggles, &mut has_custom_pin, false);
             }
         }
     }
@@ -2857,6 +3002,8 @@ pub fn get_schema_toggles_and_fuzzy(user_dir: &str, schema_id: &str) -> SchemaSt
                     {
                         toggles.grammar_collocation_min_length = min_l as u32;
                     }
+
+                    detect_sorting_and_pin_from_val(patch, &mut toggles, &mut has_custom_pin, true);
                 }
             }
         }
@@ -3264,6 +3411,7 @@ pub fn load_unified_config(user_dir: &str) -> UnifiedFullConfig {
     };
 
     // 先读各方案的基础 schema.yaml 默认状态
+    let mut has_custom_pin = false;
     for sid in &candidate_schema_ids {
         let schema_path = u_path.join(format!("{}.schema.yaml", sid));
         if schema_path.exists() {
@@ -3290,6 +3438,7 @@ pub fn load_unified_config(user_dir: &str) -> UnifiedFullConfig {
                     if let Some(b) = detect_switch_reset(&val, "abbrev") { rime_ice_toggles.abbrev = b; }
                     if let Some(b) = detect_spelling_hints_from_val(&val) { rime_ice_toggles.spelling_hints = b; }
                     if let Some(b) = detect_switch_reset(&val, "dict_comment") { rime_ice_toggles.dict_comment = b; }
+                    detect_sorting_and_pin_from_val(&val, &mut rime_ice_toggles, &mut has_custom_pin, false);
                 }
             }
         }
@@ -3400,6 +3549,8 @@ pub fn load_unified_config(user_dir: &str) -> UnifiedFullConfig {
                         if key_text.contains("41448") {
                             rime_ice_toggles.dict_large_char = true;
                         }
+
+                        detect_sorting_and_pin_from_val(patch, &mut rime_ice_toggles, &mut has_custom_pin, true);
                     }
                 }
             }
@@ -3951,6 +4102,7 @@ pub fn save_unified_config(user_dir: &str, config: UnifiedFullConfig) -> Result<
 
         ice_yaml.push_str(&page_keys_yaml_block);
         ice_yaml.push_str(stats_filter_block);
+        append_sorting_and_pin_patch(&mut ice_yaml, &config.rime_ice_toggles, !is_dp, true);
 
         if has_custom_dicts {
             ice_yaml.push_str("\n  # 词典挂载列表定制（指向扩展词库以实现无损外挂）\n");
@@ -4049,6 +4201,7 @@ pub fn save_unified_config(user_dir: &str, config: UnifiedFullConfig) -> Result<
             }
             frost_yaml.push_str(&page_keys_yaml_block);
             frost_yaml.push_str(stats_filter_block);
+            append_sorting_and_pin_patch(&mut frost_yaml, &config.rime_ice_toggles, false, false);
 
             // 白霜拼音 Octagram 上下文语言模型补丁
             if config.rime_ice_toggles.enable_grammar {
@@ -4140,6 +4293,7 @@ pub fn save_unified_config(user_dir: &str, config: UnifiedFullConfig) -> Result<
             }
             mint_yaml.push_str(&page_keys_yaml_block);
             mint_yaml.push_str(stats_filter_block);
+            append_sorting_and_pin_patch(&mut mint_yaml, &config.rime_ice_toggles, false, false);
 
             // 薄荷拼音 Octagram 上下文语言模型补丁
             if config.rime_ice_toggles.enable_grammar {
@@ -4247,6 +4401,7 @@ pub fn save_unified_config(user_dir: &str, config: UnifiedFullConfig) -> Result<
             }
             wx_yaml.push_str(&page_keys_yaml_block);
             wx_yaml.push_str(stats_filter_block);
+            append_sorting_and_pin_patch(&mut wx_yaml, &config.rime_ice_toggles, false, false);
 
             // 万象拼音 Octagram 语言模型补丁
             if config.rime_ice_toggles.enable_grammar && !config.rime_ice_toggles.grammar_model.trim().is_empty() {
@@ -4319,6 +4474,7 @@ pub fn save_unified_config(user_dir: &str, config: UnifiedFullConfig) -> Result<
                 }
                 other_yaml.push_str(&page_keys_yaml_block);
                 other_yaml.push_str(stats_filter_block);
+                append_sorting_and_pin_patch(&mut other_yaml, &config.rime_ice_toggles, false, false);
 
                 let _ = validate_yaml(&other_yaml, &format!("{}.custom.yaml", s.id));
                 let _ = fs::write(u_path.join(format!("{}.custom.yaml", s.id)), &other_yaml);
