@@ -113,6 +113,36 @@ pub fn run_weasel_command(
     };
 
     if exit_status.success() {
+        // 小狼毫重新部署后，WeaselServer 会继续保留已打开应用在部署前创建的 IME 会话，
+        // 导致 app_options 中的 ascii_mode（默认英文）对已打开的窗口不生效。
+        // 这里按小狼毫官方 stop_service / start_service 规范静默重启 WeaselServer.exe，使全部特定应用规则立即生效。
+        if arg == "/deploy" {
+            if let Some(parent) = std::path::Path::new(&deployer_path).parent() {
+                let server_exe = parent.join("WeaselServer.exe");
+                if server_exe.exists() {
+                    let mut quit_cmd = Command::new(&server_exe);
+                    quit_cmd.current_dir(parent).arg("/q");
+                    #[cfg(windows)]
+                    {
+                        use std::os::windows::process::CommandExt;
+                        quit_cmd.creation_flags(0x08000000);
+                    }
+                    let _ = quit_cmd.status();
+                    std::thread::sleep(Duration::from_millis(250));
+
+                    let mut start_cmd = Command::new(&server_exe);
+                    start_cmd.current_dir(parent);
+                    #[cfg(windows)]
+                    {
+                        use std::os::windows::process::CommandExt;
+                        // DETACHED_PROCESS | CREATE_NO_WINDOW，确保关闭 WeaselTune 时不会连带关闭 WeaselServer 服务
+                        start_cmd.creation_flags(0x08000008);
+                    }
+                    let _ = start_cmd.spawn();
+                }
+            }
+        }
+
         DeployResult {
             success: true,
             message: success_msg.to_string(),

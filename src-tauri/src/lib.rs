@@ -16,6 +16,11 @@ use sync::{
 };
 
 #[tauri::command]
+fn get_system_applications() -> Vec<detector::SystemAppItem> {
+    detector::detect_system_applications()
+}
+
+#[tauri::command]
 fn get_environment_status() -> EnvironmentStatus {
     inspect_environment()
 }
@@ -404,6 +409,7 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             get_environment_status,
+            get_system_applications,
             get_full_config,
             save_config_and_deploy,
             trigger_weasel_deploy,
@@ -847,6 +853,94 @@ switches:
         // 验证模糊音被严禁写入双拼方案
         assert!(!dp_custom.contains("speller/algebra/+"), "全拼模糊音严禁污染双拼方案");
         assert!(!dp_custom.contains("derive/^([zcs])h/$1/"), "平翘舌规则严禁写入双拼");
+
+        let _ = std::fs::remove_dir_all(&temp_dir);
+    }
+
+    #[test]
+    fn test_app_options_inline_inheritance_and_empty_switcher_hotkeys() {
+        let temp_dir = std::env::temp_dir().join(format!(
+            "weaseltune_test_app_hotkeys_{}",
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&temp_dir).unwrap();
+        let u_str = temp_dir.to_str().unwrap();
+
+        // 模拟旧配置：只设置了 ascii_mode: true，未显式设置 inline_preedit，同时 style/inline_preedit 为 true
+        let initial_weasel_custom = r#"patch:
+  "style/inline_preedit": true
+  "app_options/Antigravity IDE.exe/ascii_mode": true
+  "app_options/legacy_box.exe/ascii_mode": true
+  "app_options/legacy_box.exe/inline_preedit": false
+"#;
+        std::fs::write(temp_dir.join("weasel.custom.yaml"), initial_weasel_custom).unwrap();
+
+        let mut config = patcher::load_unified_config(u_str);
+        // 1. 验证未写 inline_preedit 的应用继承全局 style.inline_preedit = true
+        let antigravity = config
+            .app_options
+            .iter()
+            .find(|a| a.app_name == "Antigravity IDE.exe")
+            .expect("应保留 Antigravity IDE.exe");
+        assert!(antigravity.ascii_mode);
+        assert!(
+            antigravity.inline_preedit,
+            "未单独配置 inline_preedit 时必须继承全局 true，不可误设为 false"
+        );
+
+        let legacy_box = config
+            .app_options
+            .iter()
+            .find(|a| a.app_name == "legacy_box.exe")
+            .expect("应保留 legacy_box.exe");
+        assert!(!legacy_box.inline_preedit, "显式配置的 false 必须保持 false");
+
+        // 2. 添加一个Keep Chinese + inline_preedit=true 的规则，并清空方案切换快捷键
+        config.app_options.push(patcher::AppOptionItem {
+            app_name: "WeChat.exe".to_string(),
+            ascii_mode: false,
+            inline_preedit: true,
+        });
+        config.key_bindings.switcher_hotkeys = vec![];
+
+        let save_res = patcher::save_unified_config(u_str, config);
+        assert!(save_res.is_ok(), "保存失败: {:?}", save_res.err());
+
+        // 验证 weasel.custom.yaml：Antigravity IDE.exe 和 WeChat.exe 都不会被注入 inline_preedit: false
+        let saved_weasel = std::fs::read_to_string(temp_dir.join("weasel.custom.yaml")).unwrap();
+        assert!(!saved_weasel.contains(r#""app_options/Antigravity IDE.exe/inline_preedit": false"#));
+        assert!(!saved_weasel.contains(r#""app_options/WeChat.exe/inline_preedit": false"#));
+        assert!(saved_weasel.contains(r#""app_options/WeChat.exe/ascii_mode": false"#));
+        assert!(saved_weasel.contains(r#""app_options/legacy_box.exe/inline_preedit": false"#));
+
+        // 验证 default.custom.yaml 显式写入了空快捷键数组
+        let saved_default = std::fs::read_to_string(temp_dir.join("default.custom.yaml")).unwrap();
+        assert!(
+            saved_default.contains(r#""switcher/hotkeys": []"#),
+            "空快捷键列表必须显式写入 [] 以覆盖 default.yaml，实际内容:\n{}",
+            saved_default
+        );
+
+        // 3. 重新载入，验证 WeChat.exe 未丢失、inline_preedit 仍为 true、switcher_hotkeys 仍为空数组
+        let reloaded = patcher::load_unified_config(u_str);
+        assert!(
+            reloaded.key_bindings.switcher_hotkeys.is_empty(),
+            "重新载入时为空的 switcher_hotkeys 不可被回退为默认按键"
+        );
+        let wechat = reloaded
+            .app_options
+            .iter()
+            .find(|a| a.app_name == "WeChat.exe")
+            .expect("ascii_mode=false 的规则也不应丢失");
+        assert!(!wechat.ascii_mode);
+        assert!(wechat.inline_preedit);
+
+        // 4. 探测系统应用不崩溃
+        let apps = detector::detect_system_applications();
+        assert!(!apps.is_empty());
 
         let _ = std::fs::remove_dir_all(&temp_dir);
     }

@@ -44,9 +44,13 @@ export const KeysView: React.FC<KeysViewProps> = ({
     onKeyBindingsChange({ ...keyBindings, ...partial });
   };
 
-  const currentSwitcherKeys = keyBindings.switcher_hotkeys && keyBindings.switcher_hotkeys.length > 0
+  const currentSwitcherKeys = keyBindings.switcher_hotkeys !== undefined
     ? keyBindings.switcher_hotkeys
     : ['Control+grave', 'F4'];
+
+  const clearAllSwitcherKeys = () => {
+    updateKb({ switcher_hotkeys: [] });
+  };
 
   const toggleSwitcherKey = (keyId: string) => {
     const exists = currentSwitcherKeys.includes(keyId);
@@ -397,7 +401,7 @@ export const KeysView: React.FC<KeysViewProps> = ({
           <span>方案选单切换快捷键 (switcher/hotkeys)</span>
         </div>
         <p style={{ fontSize: '13px', color: 'var(--text-muted)', marginBottom: '18px' }}>
-          按下该快捷键可唤出 Rime 输入方案切换选单（支持多选勾选或添加自定义按键组合）。
+          按下该快捷键可唤出 Rime 输入方案切换选单（支持多选勾选、自定义录制，或全部清空以禁用方案切换快捷键，避免与其他软件热键冲突）。
         </p>
 
         {/* 预设快捷键卡片 */}
@@ -462,34 +466,70 @@ export const KeysView: React.FC<KeysViewProps> = ({
           }}
         >
           {/* 上半部分：已生效快捷键标签展示 */}
-          <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
-            <span style={{ fontSize: '13px', fontWeight: 600, color: 'var(--text-main)' }}>已生效快捷键：</span>
-            {currentSwitcherKeys.map((hk) => (
-              <span
-                key={hk}
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px', flexWrap: 'wrap' }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+              <span style={{ fontSize: '13px', fontWeight: 600, color: 'var(--text-main)' }}>已生效快捷键：</span>
+              {currentSwitcherKeys.length === 0 ? (
+                <span
+                  style={{
+                    fontSize: '12px',
+                    padding: '4px 10px',
+                    borderRadius: '6px',
+                    backgroundColor: 'rgba(148, 163, 184, 0.14)',
+                    color: 'var(--text-muted)',
+                    border: '1px solid var(--border)',
+                  }}
+                >
+                  未设置（已禁用所有方案切换快捷键）
+                </span>
+              ) : (
+                currentSwitcherKeys.map((hk) => (
+                  <span
+                    key={hk}
+                    style={{
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      gap: '6px',
+                      fontSize: '12px',
+                      padding: '4px 9px',
+                      borderRadius: '6px',
+                      backgroundColor: 'rgba(167, 139, 250, 0.2)',
+                      color: '#c4b5fd',
+                      border: '1px solid rgba(167, 139, 250, 0.4)',
+                    }}
+                  >
+                    <code>{hk}</code>
+                    <X
+                      size={13}
+                      style={{ cursor: 'pointer', opacity: 0.8 }}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        handleRemoveHotkey(hk);
+                      }}
+                    />
+                  </span>
+                ))
+              )}
+            </div>
+
+            {currentSwitcherKeys.length > 0 && (
+              <button
+                type="button"
+                onClick={clearAllSwitcherKeys}
                 style={{
-                  display: 'inline-flex',
-                  alignItems: 'center',
-                  gap: '6px',
                   fontSize: '12px',
-                  padding: '4px 9px',
+                  fontWeight: 600,
+                  padding: '4px 10px',
                   borderRadius: '6px',
-                  backgroundColor: 'rgba(167, 139, 250, 0.2)',
-                  color: '#c4b5fd',
-                  border: '1px solid rgba(167, 139, 250, 0.4)',
+                  backgroundColor: 'rgba(239, 68, 68, 0.1)',
+                  color: '#f87171',
+                  border: '1px solid rgba(239, 68, 68, 0.28)',
+                  cursor: 'pointer',
                 }}
               >
-                <code>{hk}</code>
-                <X
-                  size={13}
-                  style={{ cursor: 'pointer', opacity: 0.8 }}
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    handleRemoveHotkey(hk);
-                  }}
-                />
-              </span>
-            ))}
+                清空全部（不设置）
+              </button>
+            )}
           </div>
 
           {/* 下半部分：交互式实时录制器 */}

@@ -2915,8 +2915,9 @@ pub fn load_unified_config(user_dir: &str) -> UnifiedFullConfig {
         if let Ok(c) = fs::read_to_string(&weasel_custom) {
             if let Ok(val) = serde_yaml::from_str::<serde_yaml::Value>(&c) {
                 if let Some(patch) = val.get("patch").and_then(|p| p.as_mapping()) {
-                    // 使用 map 准确合并 flat 和 nested 的 app_options
-                    let mut app_map: std::collections::BTreeMap<String, (bool, bool)> = std::collections::BTreeMap::new();
+                    // 使用 map 准确合并 flat 和 nested 的 app_options: (ascii_mode, Option<inline_preedit>)
+                    // 注意：如果用户未显式配置某应用的 inline_preedit，后续将继承全局 style.inline_preedit，绝不误设为 false
+                    let mut app_map: std::collections::BTreeMap<String, (bool, Option<bool>)> = std::collections::BTreeMap::new();
 
                     for (k, v) in patch {
                         if let Some(key_str) = k.as_str() {
@@ -3000,15 +3001,15 @@ pub fn load_unified_config(user_dir: &str) -> UnifiedFullConfig {
                                         let sub = key_str.replace("app_options/", "");
                                         if sub.ends_with("/ascii_mode") {
                                             let app_name = sub.replace("/ascii_mode", "");
-                                            let entry = app_map.entry(app_name).or_insert((false, false));
+                                            let entry = app_map.entry(app_name).or_insert((false, None));
                                             if let Some(b) = v.as_bool() { entry.0 = b; }
                                         } else if sub.ends_with("/inline_preedit") {
                                             let app_name = sub.replace("/inline_preedit", "");
-                                            let entry = app_map.entry(app_name).or_insert((false, false));
-                                            if let Some(b) = v.as_bool() { entry.1 = b; }
+                                            let entry = app_map.entry(app_name).or_insert((false, None));
+                                            if let Some(b) = v.as_bool() { entry.1 = Some(b); }
                                         } else if let Some(m) = v.as_mapping() {
                                             let ascii = m.get(&serde_yaml::Value::String("ascii_mode".to_string())).and_then(|b| b.as_bool()).unwrap_or(false);
-                                            let inline = m.get(&serde_yaml::Value::String("inline_preedit".to_string())).and_then(|b| b.as_bool()).unwrap_or(false);
+                                            let inline = m.get(&serde_yaml::Value::String("inline_preedit".to_string())).and_then(|b| b.as_bool());
                                             app_map.insert(sub, (ascii, inline));
                                         }
                                     }
@@ -3033,18 +3034,18 @@ pub fn load_unified_config(user_dir: &str) -> UnifiedFullConfig {
                         for (ak, av) in app_obj {
                             if let Some(app_name) = ak.as_str() {
                                 let ascii = av.get("ascii_mode").and_then(|b| b.as_bool()).unwrap_or(false);
-                                let inline = av.get("inline_preedit").and_then(|b| b.as_bool()).unwrap_or(false);
+                                let inline = av.get("inline_preedit").and_then(|b| b.as_bool());
                                 app_map.insert(app_name.to_string(), (ascii, inline));
                             }
                         }
                     }
 
-                    // 转换为 Vec<AppOptionItem>
-                    for (app_name, (ascii, inline)) in app_map {
+                    // 转换为 Vec<AppOptionItem>：未单独指定 inline_preedit 时继承全局 style.inline_preedit
+                    for (app_name, (ascii, inline_opt)) in app_map {
                         app_options.push(AppOptionItem {
                             app_name,
                             ascii_mode: ascii,
-                            inline_preedit: inline,
+                            inline_preedit: inline_opt.unwrap_or(style.inline_preedit),
                         });
                     }
 
@@ -3177,9 +3178,9 @@ pub fn load_unified_config(user_dir: &str) -> UnifiedFullConfig {
 
     if app_options.is_empty() {
         app_options = vec![
-            AppOptionItem { app_name: "cmd.exe".to_string(), ascii_mode: true, inline_preedit: false },
-            AppOptionItem { app_name: "powershell.exe".to_string(), ascii_mode: true, inline_preedit: false },
-            AppOptionItem { app_name: "windowsterminal.exe".to_string(), ascii_mode: true, inline_preedit: false },
+            AppOptionItem { app_name: "cmd.exe".to_string(), ascii_mode: true, inline_preedit: style.inline_preedit },
+            AppOptionItem { app_name: "powershell.exe".to_string(), ascii_mode: true, inline_preedit: style.inline_preedit },
+            AppOptionItem { app_name: "windowsterminal.exe".to_string(), ascii_mode: true, inline_preedit: style.inline_preedit },
             AppOptionItem { app_name: "code.exe".to_string(), ascii_mode: false, inline_preedit: true },
         ];
     }
@@ -3187,6 +3188,7 @@ pub fn load_unified_config(user_dir: &str) -> UnifiedFullConfig {
     // 2. 读取 default.custom.yaml 真实方案及按键
     let schemas = scan_actual_installed_schemas(user_dir);
     let default_custom = u_path.join("default.custom.yaml");
+    let mut has_custom_switcher_hotkeys = false;
     if default_custom.exists() {
         if let Ok(c) = fs::read_to_string(&default_custom) {
             if let Ok(val) = serde_yaml::from_str::<serde_yaml::Value>(&c) {
@@ -3211,9 +3213,9 @@ pub fn load_unified_config(user_dir: &str) -> UnifiedFullConfig {
                     if let Some(hk) = patch.get("switcher/hotkeys").or_else(|| patch.get("switcher").and_then(|s| s.get("hotkeys"))) {
                         if let Some(seq) = hk.as_sequence() {
                             let list: Vec<String> = seq.iter().filter_map(|v| v.as_str().map(|s| s.to_string())).collect();
-                            if !list.is_empty() {
-                                key_bindings.switcher_hotkeys = list;
-                            }
+                            // 容许用户设置空列表 [] 以禁用所有方案切换快捷键
+                            key_bindings.switcher_hotkeys = list;
+                            has_custom_switcher_hotkeys = true;
                         }
                     }
                 }
@@ -3223,7 +3225,7 @@ pub fn load_unified_config(user_dir: &str) -> UnifiedFullConfig {
 
     // 若未在 default.custom.yaml 中定制，尝试读取 default.yaml 默认的 switcher/hotkeys
     let default_yaml_file = u_path.join("default.yaml");
-    if default_yaml_file.exists() && key_bindings.switcher_hotkeys == default_switcher_hotkeys() {
+    if !has_custom_switcher_hotkeys && default_yaml_file.exists() && key_bindings.switcher_hotkeys == default_switcher_hotkeys() {
         if let Ok(c) = fs::read_to_string(&default_yaml_file) {
             if let Ok(val) = serde_yaml::from_str::<serde_yaml::Value>(&c) {
                 if let Some(hk) = val.get("switcher").and_then(|s| s.get("hotkeys")).and_then(|h| h.as_sequence()) {
@@ -3557,10 +3559,11 @@ pub fn save_unified_config(user_dir: &str, config: UnifiedFullConfig) -> Result<
         let name = app.app_name.trim();
         if !name.is_empty() {
             let escaped_name = yaml_escape_str(name);
-            if app.ascii_mode {
-                weasel_yaml.push_str(&format!("  \"app_options/{}/ascii_mode\": true\n", escaped_name));
-            }
-            if app.inline_preedit {
+            weasel_yaml.push_str(&format!("  \"app_options/{}/ascii_mode\": {}\n", escaped_name, app.ascii_mode));
+            if !app.inline_preedit {
+                weasel_yaml.push_str(&format!("  \"app_options/{}/inline_preedit\": false\n", escaped_name));
+            } else if !config.style.inline_preedit {
+                // 若全局关闭了行内预编辑而单独对该应用开启，则显式写入 true
                 weasel_yaml.push_str(&format!("  \"app_options/{}/inline_preedit\": true\n", escaped_name));
             }
         }
@@ -3654,11 +3657,14 @@ pub fn save_unified_config(user_dir: &str, config: UnifiedFullConfig) -> Result<
     default_yaml.push_str(&format!("    Control_R: {}\n", config.key_bindings.control_r));
     default_yaml.push_str(&format!("  \"ascii_composer/good_old_caps_lock\": {}\n", config.key_bindings.good_old_caps_lock));
 
-    if !config.key_bindings.switcher_hotkeys.is_empty() {
-        default_yaml.push_str("\n  # 方案选单切换快捷键 (switcher/hotkeys)\n");
+    default_yaml.push_str("\n  # 方案选单切换快捷键 (switcher/hotkeys)\n");
+    if config.key_bindings.switcher_hotkeys.is_empty() {
+        // 显式写入空数组，覆盖 default.yaml 默认快捷键，实现“一个快捷键也不设置”
+        default_yaml.push_str("  \"switcher/hotkeys\": []\n");
+    } else {
         default_yaml.push_str("  \"switcher/hotkeys\":\n");
         for hk in &config.key_bindings.switcher_hotkeys {
-            default_yaml.push_str(&format!("    - \"{}\"\n", hk));
+            default_yaml.push_str(&format!("    - \"{}\"\n", yaml_escape_str(hk)));
         }
     }
 

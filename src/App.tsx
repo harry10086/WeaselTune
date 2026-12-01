@@ -246,9 +246,9 @@ export function App() {
           },
         ],
         app_options: [
-          { app_name: 'cmd.exe', ascii_mode: true, inline_preedit: false },
-          { app_name: 'powershell.exe', ascii_mode: true, inline_preedit: false },
-          { app_name: 'windowsterminal.exe', ascii_mode: true, inline_preedit: false },
+          { app_name: 'cmd.exe', ascii_mode: true, inline_preedit: true },
+          { app_name: 'powershell.exe', ascii_mode: true, inline_preedit: true },
+          { app_name: 'windowsterminal.exe', ascii_mode: true, inline_preedit: true },
         ],
         key_bindings: {
           page_up_down_keys: ['comma_period', 'minus_equal'],
