@@ -270,3 +270,69 @@ export interface RimeSyncConfig {
   sync_dir: string;
 }
 
+export interface SchemaVariantSpec {
+  id: string;
+  group: 'Base' | 'Lite' | 'Pure' | 'Pro' | string;
+  label: string;
+  description: string;
+  asset_name: string;
+}
+
+export interface SchemaStoreItem {
+  id: string;
+  name: string;
+  subtitle: string;
+  description: string;
+  repo: string;
+  repo_url: string;
+  kind: 'schema' | 'grammar' | string;
+  tags: string[];
+  variants: SchemaVariantSpec[];
+  default_variant: string;
+  installed: boolean;
+  detected_locally: boolean;
+  installed_version?: string | null;
+  installed_variant?: string | null;
+  installed_updated_at?: string | null;
+  installed_at?: string | null;
+  installed_file_count?: number;
+  latest_version?: string | null;
+  latest_updated_at?: string | null;
+  latest_notes?: string | null;
+  download_url?: string | null;
+  asset_size_bytes?: number | null;
+  has_update: boolean;
+  check_error?: string | null;
+}
+
+export interface SchemaInstallProgress {
+  item_id: string;
+  stage: 'backing_up' | 'downloading' | 'extracting' | 'deploying' | 'done' | 'error' | string;
+  downloaded_bytes: number;
+  total_bytes?: number | null;
+  percent?: number | null;
+  message: string;
+}
+
+export interface SchemaInstallResult {
+  success: boolean;
+  item_id: string;
+  version: string;
+  variant: string;
+  extracted_files: number;
+  skipped_user_files: number;
+  cleaned_old_files?: number;
+  backup_id?: string | null;
+  deploy_message?: string | null;
+  message: string;
+}
+
+export interface SchemaUninstallResult {
+  success: boolean;
+  item_id: string;
+  removed_files: number;
+  backup_id?: string | null;
+  deploy_message?: string | null;
+  message: string;
+}
+

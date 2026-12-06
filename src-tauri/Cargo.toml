@@ -1,6 +1,6 @@
 [package]
 name = "tauri-app"
-version = "0.2.7"
+version = "0.2.8"
 description = "A Tauri App"
 authors = ["you"]
 edition = "2021"
@@ -31,6 +31,9 @@ winreg = "0.52"
 chrono = "0.4"
 walkdir = "2"
 regex = "1"
+reqwest = { version = "0.12", default-features = false, features = ["native-tls", "json", "stream"] }
+zip = { version = "2", default-features = false, features = ["deflate"] }
+futures-util = "0.3"
 
 
 # Read the optimization guideline for more details: https://tauri.app/concept/size/#cargo-configuration

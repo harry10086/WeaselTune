@@ -22,6 +22,7 @@ import {
   Sparkles,
   Download,
   Copy,
+  Trash2,
 } from 'lucide-react';
 import { invoke } from '@tauri-apps/api/core';
 
@@ -32,6 +33,7 @@ interface AppearanceViewProps {
   toggles?: RimeIceToggles;
   onChange: (newStyle: WeaselStyleConfig) => void;
   onSchemeChange: (updatedScheme: ColorSchemeItem) => void;
+  onSchemeDelete?: (schemeId: string) => void;
 }
 
 export const AppearanceView: React.FC<AppearanceViewProps> = ({
@@ -41,6 +43,7 @@ export const AppearanceView: React.FC<AppearanceViewProps> = ({
   toggles,
   onChange,
   onSchemeChange,
+  onSchemeDelete,
 }) => {
   const [systemFonts, setSystemFonts] = useState<string[]>([]);
   const [fontSearch, setFontSearch] = useState('');
@@ -53,6 +56,7 @@ export const AppearanceView: React.FC<AppearanceViewProps> = ({
   const [exportedYaml, setExportedYaml] = useState('');
   const [copiedToast, setCopiedToast] = useState(false);
   const [testInputText, setTestInputText] = useState('');
+  const [confirmDeleteSchemeId, setConfirmDeleteSchemeId] = useState<string | null>(null);
 
   // 新建/导入皮肤弹窗状态
   const [showNewModal, setShowNewModal] = useState(false);
@@ -104,6 +108,22 @@ export const AppearanceView: React.FC<AppearanceViewProps> = ({
     hilited_back_color: '#88C0D0',
     border_color: '#D8DEE9',
     comment_text_color: '#D08770',
+  };
+
+  const customSchemes = useMemo(() => {
+    const defaultIds = new Set(defaultSchemes.map((d) => d.id));
+    return presetSchemes.filter((s) => !defaultIds.has(s.id));
+  }, [presetSchemes, defaultSchemes]);
+
+  const isCurrentCustom = useMemo(
+    () => customSchemes.some((s) => s.id === currentScheme.id),
+    [customSchemes, currentScheme.id]
+  );
+
+  const handleConfirmDeleteScheme = (schemeId: string) => {
+    if (!onSchemeDelete) return;
+    onSchemeDelete(schemeId);
+    setConfirmDeleteSchemeId(null);
   };
 
   const updateStyle = (partial: Partial<WeaselStyleConfig>) => {
@@ -499,11 +519,77 @@ hilited_candidate_label_color: 0xFFD9F99D`;
                   <Plus size={14} />
                   <span>新建皮肤方案</span>
                 </button>
+                {isCurrentCustom && onSchemeDelete && (
+                  confirmDeleteSchemeId === currentScheme.id ? (
+                    <div style={{ display: 'inline-flex', alignItems: 'center', gap: '4px' }}>
+                      <button
+                        type="button"
+                        onClick={() => handleConfirmDeleteScheme(currentScheme.id)}
+                        style={{
+                          display: 'flex',
+                          alignItems: 'center',
+                          gap: '4px',
+                          padding: '4px 10px',
+                          borderRadius: '6px',
+                          fontSize: '12px',
+                          fontWeight: 700,
+                          backgroundColor: '#e11d48',
+                          color: '#ffffff',
+                          border: '1px solid #e11d48',
+                          cursor: 'pointer',
+                        }}
+                      >
+                        确认删除
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setConfirmDeleteSchemeId(null)}
+                        style={{
+                          padding: '4px 8px',
+                          borderRadius: '6px',
+                          fontSize: '12px',
+                          backgroundColor: 'var(--bg-tertiary)',
+                          color: 'var(--text-muted)',
+                          border: '1px solid var(--border)',
+                          cursor: 'pointer',
+                        }}
+                      >
+                        取消
+                      </button>
+                    </div>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => setConfirmDeleteSchemeId(currentScheme.id)}
+                      style={{
+                        display: 'flex',
+                        alignItems: 'center',
+                        gap: '5px',
+                        padding: '4px 10px',
+                        borderRadius: '6px',
+                        fontSize: '12px',
+                        fontWeight: 600,
+                        backgroundColor: 'rgba(244, 63, 94, 0.12)',
+                        color: 'var(--accent-rose)',
+                        border: '1px solid rgba(244, 63, 94, 0.35)',
+                        cursor: 'pointer',
+                        transition: 'all 0.2s',
+                      }}
+                      title="删除当前选中的用户自定义皮肤方案（官方内置皮肤不可删除）"
+                    >
+                      <Trash2 size={14} />
+                      <span>删除皮肤</span>
+                    </button>
+                  )
+                )}
               </div>
             </div>
             <select
               value={styleConfig.color_scheme}
-              onChange={(e) => updateStyle({ color_scheme: e.target.value })}
+              onChange={(e) => {
+                setConfirmDeleteSchemeId(null);
+                updateStyle({ color_scheme: e.target.value });
+              }}
               style={{
                 width: '100%',
                 padding: '10px 14px',
@@ -515,12 +601,143 @@ hilited_candidate_label_color: 0xFFD9F99D`;
                 outline: 'none',
               }}
             >
-              {presetSchemes.map((s) => (
-                <option key={s.id} value={s.id}>
-                  {s.name} ({s.author || 'Rime'})
-                </option>
-              ))}
+              {presetSchemes.map((s) => {
+                const isCustom = customSchemes.some((c) => c.id === s.id);
+                return (
+                  <option key={s.id} value={s.id}>
+                    {isCustom ? `[自定义] ${s.name}` : s.name} ({s.author || 'Rime'})
+                  </option>
+                );
+              })}
             </select>
+
+            {/* 我的自定义皮肤快速管理条 */}
+            {customSchemes.length > 0 && onSchemeDelete && (
+              <div
+                style={{
+                  marginTop: '10px',
+                  padding: '10px 12px',
+                  borderRadius: '8px',
+                  backgroundColor: 'var(--bg-tertiary)',
+                  border: '1px solid var(--border)',
+                  display: 'flex',
+                  flexDirection: 'column',
+                  gap: '8px',
+                }}
+              >
+                <div style={{ fontSize: '12px', fontWeight: 600, color: 'var(--text-muted)' }}>
+                  已安装的自定义皮肤 ({customSchemes.length}) · 点击切换，点右侧图标可删除：
+                </div>
+                <div style={{ display: 'flex', flexWrap: 'wrap', gap: '8px' }}>
+                  {customSchemes.map((cs) => {
+                    const isActive = cs.id === styleConfig.color_scheme;
+                    const isConfirming = confirmDeleteSchemeId === cs.id;
+                    return (
+                      <div
+                        key={cs.id}
+                        style={{
+                          display: 'inline-flex',
+                          alignItems: 'center',
+                          gap: '6px',
+                          padding: '4px 8px 4px 10px',
+                          borderRadius: '8px',
+                          backgroundColor: isActive ? 'var(--accent-glow)' : 'var(--bg-card)',
+                          border: isActive ? '1px solid var(--border-accent)' : '1px solid var(--border)',
+                          fontSize: '12px',
+                        }}
+                      >
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setConfirmDeleteSchemeId(null);
+                            updateStyle({ color_scheme: cs.id });
+                          }}
+                          style={{
+                            border: 'none',
+                            background: 'transparent',
+                            color: isActive ? 'var(--accent)' : 'var(--text-primary)',
+                            fontWeight: isActive ? 700 : 500,
+                            cursor: 'pointer',
+                            padding: 0,
+                            display: 'inline-flex',
+                            alignItems: 'center',
+                            gap: '6px',
+                          }}
+                          title={`切换到皮肤：${cs.name} (${cs.id})`}
+                        >
+                          <span
+                            style={{
+                              width: '10px',
+                              height: '10px',
+                              borderRadius: '50%',
+                              backgroundColor: toValidHex(cs.back_color),
+                              border: `1.5px solid ${toValidHex(cs.hilited_back_color)}`,
+                              display: 'inline-block',
+                              flexShrink: 0,
+                            }}
+                          />
+                          <span>{cs.name}</span>
+                        </button>
+
+                        {isConfirming ? (
+                          <span style={{ display: 'inline-flex', alignItems: 'center', gap: '4px', marginLeft: '2px' }}>
+                            <button
+                              type="button"
+                              onClick={() => handleConfirmDeleteScheme(cs.id)}
+                              style={{
+                                border: 'none',
+                                borderRadius: '4px',
+                                backgroundColor: '#e11d48',
+                                color: '#ffffff',
+                                fontSize: '11px',
+                                fontWeight: 700,
+                                padding: '2px 6px',
+                                cursor: 'pointer',
+                              }}
+                            >
+                              删
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setConfirmDeleteSchemeId(null)}
+                              style={{
+                                border: '1px solid var(--border)',
+                                borderRadius: '4px',
+                                backgroundColor: 'var(--bg-elevated)',
+                                color: 'var(--text-muted)',
+                                fontSize: '11px',
+                                padding: '2px 5px',
+                                cursor: 'pointer',
+                              }}
+                            >
+                              取消
+                            </button>
+                          </span>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() => setConfirmDeleteSchemeId(cs.id)}
+                            title={`删除自定义皮肤：${cs.name}`}
+                            style={{
+                              border: 'none',
+                              background: 'transparent',
+                              color: 'var(--accent-rose)',
+                              cursor: 'pointer',
+                              padding: '2px',
+                              display: 'inline-flex',
+                              alignItems: 'center',
+                              opacity: 0.8,
+                            }}
+                          >
+                            <Trash2 size={13} />
+                          </button>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
           </div>
 
           {/* 实时调色盘控件：每个颜色可点击色块修改，也可输入十六进制代码 */}

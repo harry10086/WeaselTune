@@ -18,10 +18,12 @@ import { PhrasesView } from './components/PhrasesView';
 import { AppRulesView } from './components/AppRulesView';
 import { BackupDiffView } from './components/BackupDiffView';
 import { StatsView } from './components/StatsView';
+import { SchemaStoreView } from './components/SchemaStoreView';
 import {
   LayoutDashboard,
   Palette,
   Sparkles,
+  Download,
   Keyboard,
   BookA,
   Monitor,
@@ -515,8 +517,30 @@ export function App() {
     });
   };
 
+  // 删除用户自定义安装的皮肤方案
+  const handleDeleteScheme = (schemeId: string) => {
+    setConfig((prev) => {
+      if (!prev) return prev;
+      const target = prev.preset_schemes.find((s) => s.id === schemeId);
+      const remaining = prev.preset_schemes.filter((s) => s.id !== schemeId);
+      const nextColorScheme =
+        prev.style.color_scheme === schemeId
+          ? (remaining[0]?.id || 'aqua')
+          : prev.style.color_scheme;
+      if (target) {
+        showToast(`已移除自定义皮肤「${target.name}」，点击右上角保存或部署即可写入配置`, 'success');
+      }
+      return {
+        ...prev,
+        preset_schemes: remaining,
+        style: { ...prev.style, color_scheme: nextColorScheme },
+      };
+    });
+  };
+
   const navItems = [
     { id: 'dashboard', label: '仪表盘', icon: LayoutDashboard },
+    { id: 'schema_store', label: '方案下载与更新', icon: Download },
     { id: 'stats', label: '打字统计', icon: ChartColumnBig },
     { id: 'appearance', label: '外观与皮肤', icon: Palette },
     { id: 'rime_ice', label: '拼音方案与词库', icon: Sparkles },
@@ -867,6 +891,7 @@ export function App() {
                   toggles={config.rime_ice_toggles}
                   onChange={(newStyle) => setConfig((prev) => prev ? { ...prev, style: newStyle } : prev)}
                   onSchemeChange={handleSchemeChange}
+                  onSchemeDelete={handleDeleteScheme}
                 />
               )}
 
@@ -945,6 +970,27 @@ export function App() {
                   userDir={env?.rime_user_dir}
                   showToast={showToast}
                   onStatsToggled={handleStatsToggled}
+                />
+              )}
+
+              {activeTab === 'schema_store' && (
+                <SchemaStoreView
+                  userDir={env?.rime_user_dir}
+                  showToast={showToast}
+                  onInstalledOrUpdated={async () => {
+                    try {
+                      const nextEnv = await invoke<EnvironmentStatus>('get_environment_status');
+                      setEnv(nextEnv);
+                      if (nextEnv.rime_user_dir) {
+                        const refreshed = await invoke<UnifiedFullConfig>('get_full_config', {
+                          userDir: nextEnv.rime_user_dir,
+                        });
+                        setConfig(refreshed);
+                      }
+                    } catch (err) {
+                      console.error('Failed to reload env/config after schema install:', err);
+                    }
+                  }}
                 />
               )}
             </>

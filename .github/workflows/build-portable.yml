@@ -76,6 +76,47 @@ jobs:
           path: build_output/*
           if-no-files-found: error
 
+      - name: Extract Release Notes from CHANGELOG.md
+        id: extract_changelog
+        if: startsWith(github.ref, 'refs/tags/v')
+        shell: pwsh
+        run: |
+          $tag = $env:GITHUB_REF_NAME
+          $repo = $env:GITHUB_REPOSITORY
+          $changelogUrl = "https://github.com/$repo/blob/main/CHANGELOG.md"
+          $notes = ""
+
+          if (Test-Path "CHANGELOG.md") {
+            $lines = Get-Content -Path "CHANGELOG.md" -Encoding UTF8
+            $collecting = $false
+            $buf = New-Object System.Collections.Generic.List[string]
+            $escapedTag = [regex]::Escape($tag)
+            $escapedNoV = [regex]::Escape($tag.TrimStart('v', 'V'))
+            foreach ($line in $lines) {
+              if ($line -match "^##\s+\[?($escapedTag|$escapedNoV)\]?(\s|$)") {
+                $collecting = $true
+                continue
+              }
+              if ($collecting -and $line -match "^##\s+") {
+                break
+              }
+              if ($collecting) {
+                $buf.Add($line)
+              }
+            }
+            $notes = ($buf -join "`n").Trim()
+          }
+
+          if ($notes) {
+            $body = "### $tag 更新内容`n`n$notes`n`n---`n📖 完整历史更新日志请查看：[CHANGELOG.md]($changelogUrl)`n"
+            [System.IO.File]::WriteAllText("release_notes.md", $body, (New-Object System.Text.UTF8Encoding($false)))
+            "has_notes=true" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+          } else {
+            $body = "📖 完整历史更新日志请查看：[CHANGELOG.md]($changelogUrl)`n"
+            [System.IO.File]::WriteAllText("release_notes.md", $body, (New-Object System.Text.UTF8Encoding($false)))
+            "has_notes=false" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+          }
+
       - name: Create GitHub Release (On Tag)
         if: startsWith(github.ref, 'refs/tags/v')
         uses: softprops/action-gh-release@v2
@@ -84,7 +125,8 @@ jobs:
             build_output/WeaselTune.exe
             build_output/WeaselTune-windows-x64-portable.zip
             build_output/sha256.txt
-          generate_release_notes: true
+          body_path: release_notes.md
+          generate_release_notes: ${{ steps.extract_changelog.outputs.has_notes != 'true' }}
           draft: false
           prerelease: false
         env:
