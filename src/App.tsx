@@ -75,6 +75,7 @@ export function App() {
     releaseUrl?: string;
     errorMessage?: string;
   }>({ status: 'idle' });
+  const [updateBannerDismissed, setUpdateBannerDismissed] = useState(false);
 
   const openExternalUrl = async (url: string) => {
     try {
@@ -85,18 +86,52 @@ export function App() {
     }
   };
 
-  const checkForUpdates = async () => {
-    setUpdateInfo({ status: 'checking' });
+  const checkForUpdates = async (silent = false) => {
+    if (!silent) {
+      setUpdateInfo({ status: 'checking' });
+      setUpdateBannerDismissed(false);
+    }
     try {
-      const resp = await fetch('https://api.github.com/repos/harry10086/WeaselTune/releases/latest', {
-        headers: { Accept: 'application/vnd.github.v3+json' },
-      });
-      if (!resp.ok) {
-        throw new Error(`GitHub HTTP ${resp.status}`);
+      // 静默启动检查：30 分钟内已检查过且命中缓存则复用，避免频繁重启消耗 GitHub API 配额
+      const CACHE_KEY = 'weaseltune_last_update_check';
+      const CACHE_TTL_MS = 30 * 60 * 1000;
+      let latestTag = '';
+      let releaseUrl = 'https://github.com/harry10086/WeaselTune/releases';
+
+      if (silent) {
+        try {
+          const cachedRaw = localStorage.getItem(CACHE_KEY);
+          if (cachedRaw) {
+            const cached = JSON.parse(cachedRaw);
+            if (cached?.ts && Date.now() - cached.ts < CACHE_TTL_MS && cached.latestTag) {
+              latestTag = cached.latestTag;
+              releaseUrl = cached.releaseUrl || releaseUrl;
+            }
+          }
+        } catch {
+          // ignore cache parse errors
+        }
       }
-      const data = await resp.json();
-      const latestTag = (data.tag_name || data.name || '').trim();
-      const releaseUrl = data.html_url || 'https://github.com/harry10086/WeaselTune/releases';
+
+      if (!latestTag) {
+        const resp = await fetch('https://api.github.com/repos/harry10086/WeaselTune/releases/latest', {
+          headers: { Accept: 'application/vnd.github.v3+json' },
+        });
+        if (!resp.ok) {
+          throw new Error(`GitHub HTTP ${resp.status}`);
+        }
+        const data = await resp.json();
+        latestTag = (data.tag_name || data.name || '').trim();
+        releaseUrl = data.html_url || releaseUrl;
+        try {
+          localStorage.setItem(
+            CACHE_KEY,
+            JSON.stringify({ ts: Date.now(), latestTag, releaseUrl })
+          );
+        } catch {
+          // ignore storage errors
+        }
+      }
 
       const cleanVer = (v: string) => v.replace(/^v/, '').trim();
       const cur = cleanVer(packageJson.version);
@@ -117,28 +152,50 @@ export function App() {
         }
       }
 
+      const formattedLatest = latestTag.startsWith('v') ? latestTag : `v${latestTag}`;
       if (isNewer) {
         setUpdateInfo({
           status: 'available',
-          latestVersion: latestTag.startsWith('v') ? latestTag : `v${latestTag}`,
+          latestVersion: formattedLatest,
           releaseUrl,
         });
-      } else {
+        if (silent) {
+          const ignored = localStorage.getItem('weaseltune_ignored_update_version');
+          if (ignored === formattedLatest) {
+            setUpdateBannerDismissed(true);
+          } else {
+            setUpdateBannerDismissed(false);
+          }
+        } else {
+          localStorage.removeItem('weaseltune_ignored_update_version');
+          setUpdateBannerDismissed(false);
+        }
+      } else if (!silent) {
         setUpdateInfo({
           status: 'latest',
-          latestVersion: latestTag.startsWith('v') ? latestTag : `v${latestTag}`,
+          latestVersion: formattedLatest,
           releaseUrl,
         });
       }
     } catch (err: any) {
-      console.error('Check update failed:', err);
-      setUpdateInfo({
-        status: 'error',
-        releaseUrl: 'https://github.com/harry10086/WeaselTune/releases',
-        errorMessage: '检查失败，请确认网络连接',
-      });
+      if (!silent) {
+        console.error('Check update failed:', err);
+        setUpdateInfo({
+          status: 'error',
+          releaseUrl: 'https://github.com/harry10086/WeaselTune/releases',
+          errorMessage: '检查失败，请确认网络连接',
+        });
+      }
     }
   };
+
+  // 启动后延迟 1.5 秒静默自动检查是否有新版本（有新版本即提醒，无更新或离线不打扰）
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      checkForUpdates(true);
+    }, 1500);
+    return () => clearTimeout(timer);
+  }, []);
 
   const showToast = (text: string, type: 'success' | 'error' = 'success') => {
     setToastMessage({ text, type });
@@ -669,7 +726,7 @@ export function App() {
           <div style={{ paddingTop: '8px', borderTop: '1px solid var(--border-light)' }}>
             <button
               type="button"
-              onClick={checkForUpdates}
+              onClick={() => checkForUpdates(false)}
               disabled={updateInfo.status === 'checking'}
               style={{
                 width: '100%',
@@ -865,6 +922,93 @@ export function App() {
 
         {/* 内容滚动画布 */}
         <div style={{ flex: 1, overflowY: 'auto', padding: '28px' }}>
+          {/* 启动自动检查发现新版本时的顶部提醒横幅 */}
+          {updateInfo.status === 'available' && !updateBannerDismissed && (
+            <div
+              style={{
+                marginBottom: '18px',
+                padding: '12px 16px',
+                borderRadius: '12px',
+                backgroundColor: 'var(--accent-glow)',
+                border: '1px solid var(--border-accent)',
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                flexWrap: 'wrap',
+                gap: '12px',
+              }}
+            >
+              <div style={{ display: 'flex', alignItems: 'center', gap: '10px', fontSize: '13px', color: 'var(--text-main)' }}>
+                <span style={{ fontWeight: 700, color: 'var(--accent)' }}>
+                  🎉 发现 WeaselTune 新版本 {updateInfo.latestVersion}
+                </span>
+                <span style={{ color: 'var(--text-muted)', fontSize: '12px' }}>
+                  当前版本 v{packageJson.version}，建议前往 Releases 查看更新日志并下载新版。
+                </span>
+              </div>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                <button
+                  type="button"
+                  className="btn-primary"
+                  onClick={() =>
+                    openExternalUrl(
+                      updateInfo.releaseUrl || 'https://github.com/harry10086/WeaselTune/releases'
+                    )
+                  }
+                  style={{
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    gap: '5px',
+                    padding: '6px 12px',
+                    borderRadius: '7px',
+                    fontSize: '12px',
+                    cursor: 'pointer',
+                  }}
+                >
+                  前往下载
+                  <ExternalLink size={12} />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (updateInfo.latestVersion) {
+                      localStorage.setItem('weaseltune_ignored_update_version', updateInfo.latestVersion);
+                    }
+                    setUpdateBannerDismissed(true);
+                  }}
+                  style={{
+                    padding: '6px 10px',
+                    borderRadius: '7px',
+                    border: '1px solid var(--border)',
+                    backgroundColor: 'var(--bg-card)',
+                    color: 'var(--text-muted)',
+                    fontSize: '12px',
+                    cursor: 'pointer',
+                  }}
+                  title="本次不再弹窗提醒该版本，新版本发布时会再次提醒"
+                >
+                  忽略此版本
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setUpdateBannerDismissed(true)}
+                  style={{
+                    padding: '6px 8px',
+                    borderRadius: '7px',
+                    border: '1px solid var(--border)',
+                    backgroundColor: 'var(--bg-card)',
+                    color: 'var(--text-dim)',
+                    fontSize: '12px',
+                    cursor: 'pointer',
+                  }}
+                  title="暂时关闭提示"
+                >
+                  ✕
+                </button>
+              </div>
+            </div>
+          )}
+
           {loading ? (
             <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', height: '100%', color: '#94a3b8', fontSize: '15px' }}>
               正在加载 Rime 配置...
