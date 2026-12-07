@@ -1801,6 +1801,40 @@ export const RimeIceView: React.FC<RimeIceViewProps> = ({
 
 
 
+          {/* 中英互译模式 (白霜拼音 / 万象拼音) */}
+          {(isFrost || isWanxiang) && (
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '14px 16px', borderRadius: '10px', backgroundColor: 'var(--bg-tertiary)', border: toggles.chinese_english ? '1px solid #38bdf8' : '1px solid var(--border)', gap: '12px' }}>
+              <div>
+                <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap', marginBottom: '3px' }}>
+                  <span style={{ fontSize: '14px', fontWeight: 700, color: 'var(--text-main)' }}>中英互译模式 (chinese_english)</span>
+                  <span
+                    style={{
+                      fontSize: '11px',
+                      fontWeight: 700,
+                      padding: '2px 7px',
+                      borderRadius: '4px',
+                      backgroundColor: toggles.chinese_english ? 'rgba(56, 189, 248, 0.2)' : 'rgba(148, 163, 184, 0.15)',
+                      color: toggles.chinese_english ? '#38bdf8' : 'var(--text-dim)',
+                    }}
+                  >
+                    {toggles.chinese_english ? '翻译开' : '翻译关'}
+                  </span>
+                </div>
+                <div style={{ fontSize: '12px', color: 'var(--text-dim)' }}>
+                  通过 OpenCC 词典在候选词中直接展示中英文互译释义（开启时自动互斥关闭候选词旁拼音标注）
+                </div>
+              </div>
+              <label className="toggle-switch" style={{ flexShrink: 0 }}>
+                <input
+                  type="checkbox"
+                  checked={Boolean(toggles.chinese_english)}
+                  onChange={(e) => updateToggles({ chinese_english: e.target.checked })}
+                />
+                <span className="slider"></span>
+              </label>
+            </div>
+          )}
+
           {/* 火星文输出模式 (白霜拼音) */}
           {isFrost && (
             <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '14px 16px', borderRadius: '10px', backgroundColor: 'var(--bg-tertiary)', border: toggles.mars ? '1px solid #f472b6' : '1px solid var(--border)' }}>
@@ -2020,7 +2054,7 @@ export const RimeIceView: React.FC<RimeIceViewProps> = ({
                       if (checked && (!defaultModel || defaultModel.trim() === '')) {
                         defaultModel = availableGrammarModels[0]?.name || (isWanxiang ? 'wanxiang-lts-zh-hans' : 'zh-hans-t-essay-bgw');
                       }
-                      const isWx = (defaultModel || '').toLowerCase().includes('wanxiang') || isWanxiang;
+                      const isWx = (defaultModel || '').toLowerCase().includes('wanxiang');
                       updateToggles({
                         enable_grammar: checked,
                         grammar_model: defaultModel,
@@ -2036,7 +2070,7 @@ export const RimeIceView: React.FC<RimeIceViewProps> = ({
               {/* 展开的语言模型参数配置 */}
               {toggles.enable_grammar && (() => {
                 const activeModelName = toggles.grammar_model || availableGrammarModels[0]?.name || (isWanxiang ? 'wanxiang-lts-zh-hans' : 'zh-hans-t-essay-bgw');
-                const isWanxiangModel = activeModelName.toLowerCase().includes('wanxiang') || isWanxiang;
+                const isWanxiangModel = activeModelName.toLowerCase().includes('wanxiang');
                 return (
                   <div
                     style={{
@@ -2059,11 +2093,11 @@ export const RimeIceView: React.FC<RimeIceViewProps> = ({
                             value={toggles.grammar_model || availableGrammarModels[0]?.name || ''}
                             onChange={(e) => {
                               const val = e.target.value;
-                              const isWx = val.toLowerCase().includes('wanxiang') || isWanxiang;
+                              const isWx = val.toLowerCase().includes('wanxiang');
                               updateToggles({
                                 grammar_model: val,
-                                grammar_collocation_max_length: isWx ? 6 : (toggles.grammar_collocation_max_length || 5),
-                                grammar_collocation_min_length: isWx ? 3 : (toggles.grammar_collocation_min_length || 2),
+                                grammar_collocation_max_length: isWx ? 6 : 5,
+                                grammar_collocation_min_length: isWx ? 3 : 2,
                               });
                             }}
                             style={{
@@ -2088,11 +2122,11 @@ export const RimeIceView: React.FC<RimeIceViewProps> = ({
                             value={toggles.grammar_model || (isWanxiang ? 'wanxiang-lts-zh-hans' : 'zh-hans-t-essay-bgw')}
                             onChange={(e) => {
                               const val = e.target.value;
-                              const isWx = val.toLowerCase().includes('wanxiang') || isWanxiang;
+                              const isWx = val.toLowerCase().includes('wanxiang');
                               updateToggles({
                                 grammar_model: val,
-                                grammar_collocation_max_length: isWx ? 6 : (toggles.grammar_collocation_max_length || 5),
-                                grammar_collocation_min_length: isWx ? 3 : (toggles.grammar_collocation_min_length || 2),
+                                grammar_collocation_max_length: isWx ? 6 : 5,
+                                grammar_collocation_min_length: isWx ? 3 : 2,
                               });
                             }}
                             placeholder="模型文件名（不含 .gram 后缀）"
@@ -2113,7 +2147,7 @@ export const RimeIceView: React.FC<RimeIceViewProps> = ({
                       <div>
                         <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '6px' }}>
                           <label style={{ fontSize: '12px', fontWeight: 600, color: 'var(--text-main)' }}>
-                            搭配最大长度 <span style={{ fontSize: '11px', color: '#10b981', fontWeight: 500 }}>(推荐 {isWanxiangModel ? '6' : '5~6'} 词)</span>
+                            搭配最大长度 <span style={{ fontSize: '11px', color: '#10b981', fontWeight: 500 }}>(推荐 {isWanxiangModel ? '6' : '5'} 词)</span>
                           </label>
                           <span style={{ fontSize: '12px', fontWeight: 700, color: '#0284c7' }}>
                             {toggles.grammar_collocation_max_length ?? (isWanxiangModel ? 6 : 5)} 词
@@ -2127,7 +2161,7 @@ export const RimeIceView: React.FC<RimeIceViewProps> = ({
                           value={toggles.grammar_collocation_max_length ?? (isWanxiangModel ? 6 : 5)}
                           onChange={(e) => updateToggles({ grammar_collocation_max_length: parseInt(e.target.value, 10) })}
                           style={{ width: '100%', cursor: 'pointer' }}
-                          title="万象官方推荐 6 词，兼顾长句命中率与零延迟响应；过大数值可能引起长句输入卡顿"
+                          title="万象模型推荐 6 词，Qwen 等轻量模型推荐 5 词；过大数值可能引起长句输入卡顿"
                         />
                       </div>
 
@@ -2135,7 +2169,7 @@ export const RimeIceView: React.FC<RimeIceViewProps> = ({
                       <div>
                         <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '6px' }}>
                           <label style={{ fontSize: '12px', fontWeight: 600, color: 'var(--text-main)' }}>
-                            搭配最小长度 <span style={{ fontSize: '11px', color: '#10b981', fontWeight: 500 }}>(推荐 {isWanxiangModel ? '3' : '2~3'} 词)</span>
+                            搭配最小长度 <span style={{ fontSize: '11px', color: '#10b981', fontWeight: 500 }}>(推荐 {isWanxiangModel ? '3' : '2'} 词)</span>
                           </label>
                           <span style={{ fontSize: '12px', fontWeight: 700, color: '#0284c7' }}>
                             {toggles.grammar_collocation_min_length ?? (isWanxiangModel ? 3 : 2)} 词

@@ -117,30 +117,8 @@ pub fn run_weasel_command(
         // 导致 app_options 中的 ascii_mode（默认英文）对已打开的窗口不生效。
         // 这里按小狼毫官方 stop_service / start_service 规范静默重启 WeaselServer.exe，使全部特定应用规则立即生效。
         if arg == "/deploy" {
-            if let Some(parent) = std::path::Path::new(&deployer_path).parent() {
-                let server_exe = parent.join("WeaselServer.exe");
-                if server_exe.exists() {
-                    let mut quit_cmd = Command::new(&server_exe);
-                    quit_cmd.current_dir(parent).arg("/q");
-                    #[cfg(windows)]
-                    {
-                        use std::os::windows::process::CommandExt;
-                        quit_cmd.creation_flags(0x08000000);
-                    }
-                    let _ = quit_cmd.status();
-                    std::thread::sleep(Duration::from_millis(250));
-
-                    let mut start_cmd = Command::new(&server_exe);
-                    start_cmd.current_dir(parent);
-                    #[cfg(windows)]
-                    {
-                        use std::os::windows::process::CommandExt;
-                        // DETACHED_PROCESS | CREATE_NO_WINDOW，确保关闭 WeaselTune 时不会连带关闭 WeaselServer 服务
-                        start_cmd.creation_flags(0x08000008);
-                    }
-                    let _ = start_cmd.spawn();
-                }
-            }
+            stop_weasel_server();
+            start_weasel_server();
         }
 
         DeployResult {
@@ -163,4 +141,77 @@ pub fn trigger_deploy(custom_deployer: Option<String>) -> DeployResult {
         custom_deployer,
         "重新部署指令已成功发送给小狼毫，配置与词库已刷新！",
     )
+}
+
+fn find_weasel_server_exe() -> Option<std::path::PathBuf> {
+    let (_, _, detected) = detect_weasel_paths();
+    let deployer_path = detected?;
+    let parent = std::path::Path::new(&deployer_path).parent()?;
+    let server_exe = parent.join("WeaselServer.exe");
+    if server_exe.exists() {
+        Some(server_exe)
+    } else {
+        None
+    }
+}
+
+/// 静默停止 WeaselServer.exe，释放 lunar.db / *.gram 等内存映射文件句柄（避免 Windows os error 1224）
+pub fn stop_weasel_server() -> bool {
+    let Some(server_exe) = find_weasel_server_exe() else {
+        return false;
+    };
+    let mut quit_cmd = Command::new(&server_exe);
+    if let Some(parent) = server_exe.parent() {
+        quit_cmd.current_dir(parent);
+    }
+    quit_cmd.arg("/q");
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        quit_cmd.creation_flags(0x08000000);
+    }
+    let _ = quit_cmd.status();
+    std::thread::sleep(Duration::from_millis(350));
+    true
+}
+
+/// 静默独立拉起 WeaselServer.exe 服务
+pub fn start_weasel_server() {
+    let Some(server_exe) = find_weasel_server_exe() else {
+        return;
+    };
+    let mut start_cmd = Command::new(&server_exe);
+    if let Some(parent) = server_exe.parent() {
+        start_cmd.current_dir(parent);
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        // DETACHED_PROCESS | CREATE_NO_WINDOW
+        start_cmd.creation_flags(0x08000008);
+    }
+    let _ = start_cmd.spawn();
+}
+
+/// RAII 守卫：确保即使解压/写入中途提前返回 Err，WeaselServer.exe 也会被自动拉起
+pub struct WeaselServerResumeGuard {
+    active: bool,
+}
+
+impl WeaselServerResumeGuard {
+    pub fn new(paused: bool) -> Self {
+        Self { active: paused }
+    }
+
+    pub fn disarm(&mut self) {
+        self.active = false;
+    }
+}
+
+impl Drop for WeaselServerResumeGuard {
+    fn drop(&mut self) {
+        if self.active {
+            start_weasel_server();
+        }
+    }
 }

@@ -285,7 +285,7 @@ export interface SchemaStoreItem {
   description: string;
   repo: string;
   repo_url: string;
-  kind: 'schema' | 'grammar' | string;
+  kind: 'schema' | 'grammar' | 'dict' | string;
   tags: string[];
   variants: SchemaVariantSpec[];
   default_variant: string;
@@ -296,6 +296,8 @@ export interface SchemaStoreItem {
   installed_updated_at?: string | null;
   installed_at?: string | null;
   installed_file_count?: number;
+  installed_variants?: string[];
+  installed_variant_versions?: Record<string, string>;
   latest_version?: string | null;
   latest_updated_at?: string | null;
   latest_notes?: string | null;

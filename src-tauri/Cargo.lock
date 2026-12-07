@@ -3634,9 +3634,10 @@ dependencies = [
 
 [[package]]
 name = "tauri-app"
-version = "0.2.8"
+version = "0.2.9"
 dependencies = [
  "chrono",
+ "flate2",
  "futures-util",
  "regex",
  "reqwest 0.12.28",

@@ -5,11 +5,17 @@ use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::io::{Read, Write};
 use std::path::{Component, Path, PathBuf};
+use std::sync::{Mutex, OnceLock};
+use std::time::{Duration, Instant};
 use tauri::{AppHandle, Emitter};
 
 use crate::{backup, deployer};
 
 const MANIFEST_FILE: &str = "weaseltune_installed_schemas.json";
+const GITHUB_API_CACHE_TTL_SECS: u64 = 300;
+
+static GITHUB_API_CACHE: OnceLock<Mutex<HashMap<String, (Instant, serde_json::Value)>>> =
+    OnceLock::new();
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SchemaVariantSpec {
@@ -41,6 +47,10 @@ pub struct SchemaStoreItem {
     pub installed_at: Option<String>,
     #[serde(default)]
     pub installed_file_count: usize,
+    #[serde(default)]
+    pub installed_variants: Vec<String>,
+    #[serde(default)]
+    pub installed_variant_versions: HashMap<String, String>,
     // Remote update state (populated by check_updates)
     pub latest_version: Option<String>,
     pub latest_updated_at: Option<String>,
@@ -61,6 +71,8 @@ pub struct InstalledSchemaRecord {
     pub source_url: String,
     #[serde(default)]
     pub files: Vec<String>,
+    #[serde(default)]
+    pub variant_versions: HashMap<String, String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
@@ -200,6 +212,91 @@ pub fn wanxiang_variants() -> Vec<SchemaVariantSpec> {
     ]
 }
 
+pub fn qwen_dict_variants() -> Vec<SchemaVariantSpec> {
+    vec![
+        SchemaVariantSpec {
+            id: "cs_ai".to_string(),
+            group: "Dict".to_string(),
+            label: "计算机与 AI 术语 (cs_ai)".to_string(),
+            description: "约 30 KB · 经 Qwen3-14B 贝叶斯领域增益校准的计算机科学与人工智能专业术语词库。".to_string(),
+            asset_name: "cs_ai.dict.yaml.gz".to_string(),
+        },
+        SchemaVariantSpec {
+            id: "web_slang".to_string(),
+            group: "Dict".to_string(),
+            label: "网络热词与流行语 (web_slang)".to_string(),
+            description: "约 10 KB · 现代网络流行语、梗词与日常新词词频校准表。".to_string(),
+            asset_name: "web_slang.dict.yaml.gz".to_string(),
+        },
+        SchemaVariantSpec {
+            id: "moegirl".to_string(),
+            group: "Dict".to_string(),
+            label: "萌娘百科 / 二次元 (moegirl)".to_string(),
+            description: "约 1.9 MB · 经 Qwen3-14B 校准的 ACG、游戏与二次元专有名词词库。".to_string(),
+            asset_name: "moegirl.dict.yaml.gz".to_string(),
+        },
+        SchemaVariantSpec {
+            id: "zhwiktionary".to_string(),
+            group: "Dict".to_string(),
+            label: "维基词典 (zhwiktionary)".to_string(),
+            description: "约 1.6 MB · 中文维基词典通用词汇与成语校准词库。".to_string(),
+            asset_name: "zhwiktionary.dict.yaml.gz".to_string(),
+        },
+        SchemaVariantSpec {
+            id: "zhwiki".to_string(),
+            group: "Dict".to_string(),
+            label: "中文维基百科大词库 (zhwiki)".to_string(),
+            description: "约 17.4 MB · 覆盖广泛百科实体、地名、人名与专业概念的大型词库。".to_string(),
+            asset_name: "zhwiki.dict.yaml.gz".to_string(),
+        },
+        SchemaVariantSpec {
+            id: "wanxiang_mixed".to_string(),
+            group: "Dict".to_string(),
+            label: "中英混输扩展 (wanxiang_mixed)".to_string(),
+            description: "约 20 KB · 常见中英混合专有词（如 B站、AIGC、GPT 等）校准词库。".to_string(),
+            asset_name: "wanxiang_mixed.dict.yaml.gz".to_string(),
+        },
+    ]
+}
+
+pub fn frost_cell_dict_variants() -> Vec<SchemaVariantSpec> {
+    let entries: &[(&str, &str, &str)] = &[
+        ("idiom", "成语词库 (idiom)", "约 1.6 MB · 白霜精选成语与常用四字格词库。"),
+        ("literature", "文学诗词 (literature)", "约 1.4 MB · 文学名句、古典诗词与书面词汇。"),
+        ("history", "历史人文 (history)", "约 455 KB · 历史事件、朝代、人物与典故词库。"),
+        ("geography", "地理名胜 (geography)", "约 84 KB · 国内外地理名词、山川湖泊与风景名胜。"),
+        ("place", "地名区划 (place)", "约 179 KB · 中国省市区县及常见地名行政区划。"),
+        ("shulihua", "数理化理工 (shulihua)", "约 1.3 MB · 数学、物理、化学与理工科专业术语。"),
+        ("medication", "医学医药 (medication)", "约 5.4 MB · 医学疾病、药品名与临床专业词库。"),
+        ("food", "美食餐饮 (food)", "约 4.5 MB · 菜名、食材、地方小吃与餐饮词汇。"),
+        ("game", "游戏电竞 (game)", "约 5.3 MB · 热门主机/PC/手游与电竞游戏词汇。"),
+        ("sport", "体育运动 (sport)", "约 426 KB · 球类、田径、赛事与体育专业术语。"),
+        ("animal", "动物生物 (animal)", "约 18 KB · 动物名称与常见生物词汇。"),
+        ("chess", "象棋围棋 (chess)", "约 4 KB · 象棋、围棋与棋类基础术语。"),
+        ("chess2", "棋牌扩展 (chess2)", "约 96 KB · 棋类定式、招法与扩展棋牌词库。"),
+        ("computer", "计算机词汇 (computer)", "约 1 KB · 计算机与软件常见补充词汇。"),
+        ("inputmethod", "输入法术语 (inputmethod)", "约 4 KB · 输入法、方案与字根相关专有词。"),
+        ("industry_product", "工业与品牌产品 (industry_product)", "约 106 KB · 工业制造、数码品牌与常见产品型号。"),
+        ("media", "传媒影视 (media)", "约 0.3 KB · 媒体、影视与新闻补充词条。"),
+        ("music", "音乐艺术 (music)", "约 0.7 KB · 音乐曲目、乐理与艺术词汇。"),
+        ("name", "常见人名 (name)", "约 126 KB · 高频中文姓名与常见人物名称。"),
+        ("name2", "扩展人名 (name2)", "约 575 KB · 更全面的古今中外人名扩展库。"),
+        ("exthot", "扩展热词 (exthot)", "约 49 KB · 热门流行词与近期网络高频补充词。"),
+        ("luna", "明月拼音补充 (luna)", "约 2.2 MB · 源自明月拼音的传统通用词汇补充库。"),
+        ("composite", "综合大细胞词库 (composite)", "约 20.7 MB · 白霜收录的超大型综合百科细胞词库（体积较大，按需选用）。"),
+    ];
+    entries
+        .iter()
+        .map(|(id, label, desc)| SchemaVariantSpec {
+            id: (*id).to_string(),
+            group: "Cell".to_string(),
+            label: (*label).to_string(),
+            description: (*desc).to_string(),
+            asset_name: format!("{}.dict.yaml", id),
+        })
+        .collect()
+}
+
 fn base_catalog() -> Vec<SchemaStoreItem> {
     vec![
         SchemaStoreItem {
@@ -220,6 +317,8 @@ fn base_catalog() -> Vec<SchemaStoreItem> {
             installed_updated_at: None,
             installed_at: None,
             installed_file_count: 0,
+            installed_variants: vec![],
+            installed_variant_versions: HashMap::new(),
             latest_version: None,
             latest_updated_at: None,
             latest_notes: None,
@@ -246,6 +345,8 @@ fn base_catalog() -> Vec<SchemaStoreItem> {
             installed_updated_at: None,
             installed_at: None,
             installed_file_count: 0,
+            installed_variants: vec![],
+            installed_variant_versions: HashMap::new(),
             latest_version: None,
             latest_updated_at: None,
             latest_notes: None,
@@ -272,6 +373,8 @@ fn base_catalog() -> Vec<SchemaStoreItem> {
             installed_updated_at: None,
             installed_at: None,
             installed_file_count: 0,
+            installed_variants: vec![],
+            installed_variant_versions: HashMap::new(),
             latest_version: None,
             latest_updated_at: None,
             latest_notes: None,
@@ -298,10 +401,96 @@ fn base_catalog() -> Vec<SchemaStoreItem> {
             installed_updated_at: None,
             installed_at: None,
             installed_file_count: 0,
+            installed_variants: vec![],
+            installed_variant_versions: HashMap::new(),
             latest_version: None,
             latest_updated_at: None,
             latest_notes: None,
             download_url: Some("https://github.com/amzxyz/RIME-LMDG/releases/download/LTS/wanxiang-lts-zh-hans.gram".to_string()),
+            asset_size_bytes: None,
+            has_update: false,
+            check_error: None,
+        },
+        SchemaStoreItem {
+            id: "qwen14b_grammar".to_string(),
+            name: "Qwen3-14B 轻量语法模型".to_string(),
+            subtitle: "qwen14b-zh-hans.gram".to_string(),
+            description: "由 Qwen3-14B-Base 离线蒸馏的超轻量 Octagram 语法模型（下载仅 9.4 MB，解压 11.4 MB，含 103 万条高 PMI 搭配，0 延迟查表），技术/日常整句表现优异。".to_string(),
+            repo: "mizorewww/rime-qwen-freq".to_string(),
+            repo_url: "https://github.com/mizorewww/rime-qwen-freq".to_string(),
+            kind: "grammar".to_string(),
+            tags: vec!["超轻量 11MB".to_string(), "Qwen3-14B 蒸馏".to_string(), ".gram".to_string()],
+            variants: vec![],
+            default_variant: "latest".to_string(),
+            installed: false,
+            detected_locally: false,
+            installed_version: None,
+            installed_variant: None,
+            installed_updated_at: None,
+            installed_at: None,
+            installed_file_count: 0,
+            installed_variants: vec![],
+            installed_variant_versions: HashMap::new(),
+            latest_version: None,
+            latest_updated_at: None,
+            latest_notes: None,
+            download_url: Some("https://github.com/mizorewww/rime-qwen-freq/releases/latest/download/qwen14b-zh-hans.gram.gz".to_string()),
+            asset_size_bytes: None,
+            has_update: false,
+            check_error: None,
+        },
+        SchemaStoreItem {
+            id: "qwen14b_dicts".to_string(),
+            name: "Qwen3-14B 校准扩展词库（按需选装）".to_string(),
+            subtitle: "mizorewww/rime-qwen-freq".to_string(),
+            description: "基于 Qwen3-14B 重新校准词频的 6 份高质量扩展词典，下载并自动解压至 custom_dicts/ 目录，可直接在「拼音方案与词库 → 自定义外挂词库」中自由勾选挂载。".to_string(),
+            repo: "mizorewww/rime-qwen-freq".to_string(),
+            repo_url: "https://github.com/mizorewww/rime-qwen-freq".to_string(),
+            kind: "dict".to_string(),
+            tags: vec!["词频校准".to_string(), "按需多选".to_string(), "无损外挂".to_string()],
+            variants: qwen_dict_variants(),
+            default_variant: "cs_ai".to_string(),
+            installed: false,
+            detected_locally: false,
+            installed_version: None,
+            installed_variant: None,
+            installed_updated_at: None,
+            installed_at: None,
+            installed_file_count: 0,
+            installed_variants: vec![],
+            installed_variant_versions: HashMap::new(),
+            latest_version: None,
+            latest_updated_at: None,
+            latest_notes: None,
+            download_url: None,
+            asset_size_bytes: None,
+            has_update: false,
+            check_error: None,
+        },
+        SchemaStoreItem {
+            id: "frost_cell_dicts".to_string(),
+            name: "白霜拼音 · 分类细胞词库（23 类按需选装）".to_string(),
+            subtitle: "gaboolic/rime-frost · cn_dicts_cell".to_string(),
+            description: "白霜拼音官方维护的 23 个细分领域细胞词库（成语、诗词、医学、美食、游戏、数理化、历史、地名等），下载至 custom_dicts/ 目录即可在「拼音方案与词库 → 自定义外挂词库」中自由勾选挂载。".to_string(),
+            repo: "gaboolic/rime-frost".to_string(),
+            repo_url: "https://github.com/gaboolic/rime-frost/tree/master/cn_dicts_cell".to_string(),
+            kind: "dict".to_string(),
+            tags: vec!["23个细分领域".to_string(), "白霜细胞词库".to_string(), "按需多选".to_string()],
+            variants: frost_cell_dict_variants(),
+            default_variant: "idiom".to_string(),
+            installed: false,
+            detected_locally: false,
+            installed_version: None,
+            installed_variant: None,
+            installed_updated_at: None,
+            installed_at: None,
+            installed_file_count: 0,
+            installed_variants: vec![],
+            installed_variant_versions: HashMap::new(),
+            latest_version: None,
+            latest_updated_at: None,
+            latest_notes: None,
+            download_url: None,
             asset_size_bytes: None,
             has_update: false,
             check_error: None,
@@ -324,6 +513,8 @@ fn base_catalog() -> Vec<SchemaStoreItem> {
             installed_updated_at: None,
             installed_at: None,
             installed_file_count: 0,
+            installed_variants: vec![],
+            installed_variant_versions: HashMap::new(),
             latest_version: None,
             latest_updated_at: None,
             latest_notes: None,
@@ -350,6 +541,8 @@ fn base_catalog() -> Vec<SchemaStoreItem> {
             installed_updated_at: None,
             installed_at: None,
             installed_file_count: 0,
+            installed_variants: vec![],
+            installed_variant_versions: HashMap::new(),
             latest_version: None,
             latest_updated_at: None,
             latest_notes: None,
@@ -394,6 +587,14 @@ fn is_harry_rime_ice_installed(base: &Path) -> bool {
     false
 }
 
+fn detect_installed_dicts_for(base: &Path, variants: Vec<SchemaVariantSpec>) -> Vec<String> {
+    variants
+        .into_iter()
+        .filter(|v| base.join("custom_dicts").join(format!("{}.dict.yaml", v.id)).exists())
+        .map(|v| v.id)
+        .collect()
+}
+
 fn detect_local_presence(user_dir: &str, item_id: &str) -> bool {
     let base = Path::new(user_dir);
     match item_id {
@@ -408,6 +609,9 @@ fn detect_local_presence(user_dir: &str, item_id: &str) -> bool {
                 || base.join("wanxiang_pure.schema.yaml").exists()
         }
         "wanxiang_grammar" => base.join("wanxiang-lts-zh-hans.gram").exists(),
+        "qwen14b_grammar" => base.join("qwen14b-zh-hans.gram").exists(),
+        "qwen14b_dicts" => !detect_installed_dicts_for(base, qwen_dict_variants()).is_empty(),
+        "frost_cell_dicts" => !detect_installed_dicts_for(base, frost_cell_dict_variants()).is_empty(),
         "rime_mint" => {
             base.join("rime_mint.schema.yaml").exists()
                 || base.join("rime_mint_flypy.schema.yaml").exists()
@@ -422,8 +626,14 @@ fn detect_local_presence(user_dir: &str, item_id: &str) -> bool {
 
 pub fn get_catalog_with_local_state(user_dir: &str) -> Vec<SchemaStoreItem> {
     let manifest = load_manifest(user_dir);
+    let base = Path::new(user_dir);
     let mut items = base_catalog();
     for item in &mut items {
+        if item.id == "qwen14b_dicts" {
+            item.installed_variants = detect_installed_dicts_for(base, qwen_dict_variants());
+        } else if item.id == "frost_cell_dicts" {
+            item.installed_variants = detect_installed_dicts_for(base, frost_cell_dict_variants());
+        }
         let local_present = detect_local_presence(user_dir, &item.id);
         item.detected_locally = local_present;
         if local_present {
@@ -434,6 +644,7 @@ pub fn get_catalog_with_local_state(user_dir: &str) -> Vec<SchemaStoreItem> {
                 item.installed_updated_at = Some(rec.updated_at.clone());
                 item.installed_at = Some(rec.installed_at.clone());
                 item.installed_file_count = rec.files.len();
+                item.installed_variant_versions = rec.variant_versions.clone();
             }
         }
     }
@@ -468,6 +679,15 @@ fn build_http_client() -> Result<reqwest::Client, String> {
 }
 
 async fn fetch_github_json(client: &reqwest::Client, url: &str) -> Result<serde_json::Value, String> {
+    let cache = GITHUB_API_CACHE.get_or_init(|| Mutex::new(HashMap::new()));
+    if let Ok(guard) = cache.lock() {
+        if let Some((ts, val)) = guard.get(url) {
+            if ts.elapsed() < Duration::from_secs(GITHUB_API_CACHE_TTL_SECS) {
+                return Ok(val.clone());
+            }
+        }
+    }
+
     let resp = client
         .get(url)
         .header("Accept", "application/vnd.github.v3+json")
@@ -478,14 +698,37 @@ async fn fetch_github_json(client: &reqwest::Client, url: &str) -> Result<serde_
     let status = resp.status();
     if !status.is_success() {
         if status.as_u16() == 403 {
-            return Err("GitHub API 触发频率限制 (HTTP 403)，请稍后再试".to_string());
+            return Err("GitHub API 匿名配额已用尽 (60次/小时)，约 1 小时内重置；下载直链不受影响".to_string());
         }
         return Err(format!("GitHub API 返回 HTTP {}", status.as_u16()));
     }
 
-    resp.json::<serde_json::Value>()
+    let val = resp
+        .json::<serde_json::Value>()
         .await
-        .map_err(|e| format!("解析 GitHub 响应失败: {e}"))
+        .map_err(|e| format!("解析 GitHub 响应失败: {e}"))?;
+
+    if let Ok(mut guard) = cache.lock() {
+        guard.insert(url.to_string(), (Instant::now(), val.clone()));
+    }
+    Ok(val)
+}
+
+/// 当 api.github.com 触发 403 限流时，通过 github.com/{repo}/releases/latest 的 302 重定向获取最新 tag（不受 API 60次/小时限制）
+async fn resolve_latest_tag_via_web_redirect(
+    client: &reqwest::Client,
+    repo: &str,
+) -> Option<String> {
+    let url = format!("https://github.com/{}/releases/latest", repo);
+    let resp = client.get(&url).send().await.ok()?;
+    let final_url = resp.url().as_str();
+    let (_, tag) = final_url.rsplit_once("/releases/tag/")?;
+    let clean = tag.split(['?', '#']).next()?.trim();
+    if clean.is_empty() {
+        None
+    } else {
+        Some(clean.to_string())
+    }
 }
 
 async fn resolve_remote_info(
@@ -590,50 +833,70 @@ async fn resolve_remote_info(
             })
         }
         "wanxiang" => {
-            let v = fetch_github_json(
-                client,
-                "https://api.github.com/repos/amzxyz/rime-wanxiang/releases/latest",
-            )
-            .await?;
-            let tag = v
-                .get("tag_name")
-                .and_then(|s| s.as_str())
-                .unwrap_or("latest")
-                .to_string();
-            let published_at = v
-                .get("published_at")
-                .and_then(|s| s.as_str())
-                .unwrap_or("")
-                .to_string();
             let variants = wanxiang_variants();
             let chosen_variant = variant_id
                 .and_then(|vid| variants.iter().find(|x| x.id == vid))
                 .unwrap_or(&variants[0]);
 
-            let assets = v.get("assets").and_then(|a| a.as_array());
-            let matched_asset = assets.and_then(|arr| {
-                arr.iter().find(|a| {
-                    a.get("name").and_then(|n| n.as_str()) == Some(chosen_variant.asset_name.as_str())
-                })
-            });
-            let dl = matched_asset
-                .and_then(|a| a.get("browser_download_url").and_then(|s| s.as_str()))
-                .map(|s| s.to_string())
-                .unwrap_or_else(|| {
-                    format!(
-                        "https://github.com/amzxyz/rime-wanxiang/releases/download/{}/{}",
-                        tag, chosen_variant.asset_name
-                    )
-                });
-            let size = matched_asset.and_then(|a| a.get("size").and_then(|s| s.as_u64()));
+            match fetch_github_json(
+                client,
+                "https://api.github.com/repos/amzxyz/rime-wanxiang/releases/latest",
+            )
+            .await
+            {
+                Ok(v) => {
+                    let tag = v
+                        .get("tag_name")
+                        .and_then(|s| s.as_str())
+                        .unwrap_or("latest")
+                        .to_string();
+                    let published_at = v
+                        .get("published_at")
+                        .and_then(|s| s.as_str())
+                        .unwrap_or("")
+                        .to_string();
+                    let assets = v.get("assets").and_then(|a| a.as_array());
+                    let matched_asset = assets.and_then(|arr| {
+                        arr.iter().find(|a| {
+                            a.get("name").and_then(|n| n.as_str()) == Some(chosen_variant.asset_name.as_str())
+                        })
+                    });
+                    let dl = matched_asset
+                        .and_then(|a| a.get("browser_download_url").and_then(|s| s.as_str()))
+                        .map(|s| s.to_string())
+                        .unwrap_or_else(|| {
+                            format!(
+                                "https://github.com/amzxyz/rime-wanxiang/releases/download/{}/{}",
+                                tag, chosen_variant.asset_name
+                            )
+                        });
+                    let size = matched_asset.and_then(|a| a.get("size").and_then(|s| s.as_u64()));
 
-            Ok(ResolvedRemoteInfo {
-                version: tag,
-                updated_at: published_at,
-                notes: Some(format!("{} ({})", chosen_variant.label, chosen_variant.asset_name)),
-                download_url: dl,
-                asset_size_bytes: size,
-            })
+                    Ok(ResolvedRemoteInfo {
+                        version: tag,
+                        updated_at: published_at,
+                        notes: Some(format!("{} ({})", chosen_variant.label, chosen_variant.asset_name)),
+                        download_url: dl,
+                        asset_size_bytes: size,
+                    })
+                }
+                Err(err) => {
+                    if let Some(tag) = resolve_latest_tag_via_web_redirect(client, "amzxyz/rime-wanxiang").await {
+                        Ok(ResolvedRemoteInfo {
+                            version: tag.clone(),
+                            updated_at: String::new(),
+                            notes: Some(format!("{} ({})", chosen_variant.label, chosen_variant.asset_name)),
+                            download_url: format!(
+                                "https://github.com/amzxyz/rime-wanxiang/releases/download/{}/{}",
+                                tag, chosen_variant.asset_name
+                            ),
+                            asset_size_bytes: None,
+                        })
+                    } else {
+                        Err(err)
+                    }
+                }
+            }
         }
         "wanxiang_grammar" => {
             let v = fetch_github_json(
@@ -668,6 +931,121 @@ async fn resolve_remote_info(
                 notes: Some("万象简体中文 LTS Octagram 语法模型".to_string()),
                 download_url: dl,
                 asset_size_bytes: size,
+            })
+        }
+        "qwen14b_grammar" => {
+            let v = fetch_github_json(
+                client,
+                "https://api.github.com/repos/mizorewww/rime-qwen-freq/releases/latest",
+            )
+            .await?;
+            let tag = v
+                .get("tag_name")
+                .and_then(|s| s.as_str())
+                .unwrap_or("latest")
+                .to_string();
+            let published_at = v
+                .get("published_at")
+                .and_then(|s| s.as_str())
+                .unwrap_or("")
+                .to_string();
+            let asset = v.get("assets").and_then(|a| a.as_array()).and_then(|arr| {
+                arr.iter().find(|a| {
+                    a.get("name").and_then(|n| n.as_str()) == Some("qwen14b-zh-hans.gram.gz")
+                })
+            });
+            let dl = asset
+                .and_then(|a| a.get("browser_download_url").and_then(|s| s.as_str()))
+                .map(|s| s.to_string())
+                .unwrap_or_else(|| {
+                    format!(
+                        "https://github.com/mizorewww/rime-qwen-freq/releases/download/{}/qwen14b-zh-hans.gram.gz",
+                        tag
+                    )
+                });
+            let size = asset.and_then(|a| a.get("size").and_then(|s| s.as_u64()));
+            Ok(ResolvedRemoteInfo {
+                version: tag,
+                updated_at: published_at,
+                notes: Some("Qwen3-14B-Base 离线蒸馏轻量语法模型 (qwen14b-zh-hans.gram)".to_string()),
+                download_url: dl,
+                asset_size_bytes: size,
+            })
+        }
+        "qwen14b_dicts" => {
+            let v = fetch_github_json(
+                client,
+                "https://api.github.com/repos/mizorewww/rime-qwen-freq/releases/latest",
+            )
+            .await?;
+            let tag = v
+                .get("tag_name")
+                .and_then(|s| s.as_str())
+                .unwrap_or("latest")
+                .to_string();
+            let published_at = v
+                .get("published_at")
+                .and_then(|s| s.as_str())
+                .unwrap_or("")
+                .to_string();
+            let variants = qwen_dict_variants();
+            let chosen = variant_id
+                .and_then(|vid| variants.iter().find(|x| x.id == vid))
+                .unwrap_or(&variants[0]);
+            let asset = v.get("assets").and_then(|a| a.as_array()).and_then(|arr| {
+                arr.iter().find(|a| {
+                    a.get("name").and_then(|n| n.as_str()) == Some(chosen.asset_name.as_str())
+                })
+            });
+            let dl = asset
+                .and_then(|a| a.get("browser_download_url").and_then(|s| s.as_str()))
+                .map(|s| s.to_string())
+                .unwrap_or_else(|| {
+                    format!(
+                        "https://github.com/mizorewww/rime-qwen-freq/releases/download/{}/{}",
+                        tag, chosen.asset_name
+                    )
+                });
+            let size = asset.and_then(|a| a.get("size").and_then(|s| s.as_u64()));
+            Ok(ResolvedRemoteInfo {
+                version: tag,
+                updated_at: published_at,
+                notes: Some(format!("{} ({})", chosen.label, chosen.asset_name)),
+                download_url: dl,
+                asset_size_bytes: size,
+            })
+        }
+        "frost_cell_dicts" => {
+            let variants = frost_cell_dict_variants();
+            let chosen = variant_id
+                .and_then(|vid| variants.iter().find(|x| x.id == vid))
+                .unwrap_or(&variants[0]);
+            let v = fetch_github_json(
+                client,
+                "https://api.github.com/repos/gaboolic/rime-frost/commits?path=cn_dicts_cell&per_page=1",
+            )
+            .await?;
+            let first = v.as_array().and_then(|arr| arr.first());
+            let short_sha: String = first
+                .and_then(|c| c.get("sha").and_then(|s| s.as_str()))
+                .unwrap_or("master")
+                .chars()
+                .take(7)
+                .collect();
+            let date = first
+                .and_then(|c| c.pointer("/commit/committer/date").and_then(|s| s.as_str()))
+                .unwrap_or("")
+                .to_string();
+            let dl = format!(
+                "https://raw.githubusercontent.com/gaboolic/rime-frost/master/cn_dicts_cell/{}",
+                chosen.asset_name
+            );
+            Ok(ResolvedRemoteInfo {
+                version: short_sha,
+                updated_at: date,
+                notes: Some(format!("{} (cn_dicts_cell/{})", chosen.label, chosen.asset_name)),
+                download_url: dl,
+                asset_size_bytes: None,
             })
         }
         "rime_mint" => {
@@ -793,6 +1171,7 @@ pub fn compute_has_update(
 pub async fn check_all_updates(
     user_dir: &str,
     selected_variants: Option<HashMap<String, String>>,
+    only_item_id: Option<String>,
 ) -> Result<Vec<SchemaStoreItem>, String> {
     let client = build_http_client()?;
     let items = get_catalog_with_local_state(user_dir);
@@ -805,13 +1184,32 @@ pub async fn check_all_updates(
             .cloned()
             .or_else(|| item.installed_variant.clone())
             .or_else(|| Some(item.default_variant.clone()));
+        let should_check = match only_item_id.as_deref() {
+            Some(target) => item.id == target,
+            None => true,
+        };
 
         async move {
+            if !should_check {
+                return item;
+            }
             match resolve_remote_info(&client, &item.id, chosen_var.as_deref()).await {
                 Ok(info) => {
+                    let effective_installed_ver: Option<&str> = if item.kind == "dict" {
+                        chosen_var
+                            .as_deref()
+                            .and_then(|v| item.installed_variant_versions.get(v).map(|s| s.as_str()))
+                            .or(item.installed_version.as_deref())
+                    } else {
+                        item.installed_version.as_deref()
+                    };
                     item.has_update = compute_has_update(
-                        item.installed_version.as_deref(),
-                        item.installed_updated_at.as_deref(),
+                        effective_installed_ver,
+                        if item.kind == "dict" {
+                            None
+                        } else {
+                            item.installed_updated_at.as_deref()
+                        },
                         &info.version,
                         &info.updated_at,
                     );
@@ -1011,6 +1409,27 @@ fn collect_fallback_files_for_untracked_schema(u_path: &Path, item_id: &str) -> 
                 files.push("wanxiang-lts-zh-hans.gram".to_string());
             }
         }
+        "qwen14b_grammar" => {
+            if u_path.join("qwen14b-zh-hans.gram").exists() {
+                files.push("qwen14b-zh-hans.gram".to_string());
+            }
+        }
+        "qwen14b_dicts" => {
+            for v in qwen_dict_variants() {
+                let rel = format!("custom_dicts/{}.dict.yaml", v.id);
+                if u_path.join(&rel).exists() {
+                    files.push(rel);
+                }
+            }
+        }
+        "frost_cell_dicts" => {
+            for v in frost_cell_dict_variants() {
+                let rel = format!("custom_dicts/{}.dict.yaml", v.id);
+                if u_path.join(&rel).exists() {
+                    files.push(rel);
+                }
+            }
+        }
         "rime_ice_harry" | "rime_ice_official" => {
             for f in &[
                 "rime_ice.schema.yaml",
@@ -1174,16 +1593,24 @@ pub async fn uninstall_schema(
     let backup_id = backup::create_snapshot(user_dir, Some(&format!("before_uninstall_{}", item_id)))
         .ok();
 
+    // 卸载前先静默暂停 WeaselServer，释放 lunar.db / *.gram 等内存映射句柄
+    let paused_server = tauri::async_runtime::spawn_blocking(deployer::stop_weasel_server)
+        .await
+        .unwrap_or(false);
+
     let mut manifest = load_manifest(user_dir);
     let removed_files = uninstall_item_files_internal(user_dir, item_id, &mut manifest);
     let _ = save_manifest(user_dir, &manifest);
 
-    let deploy_message = if auto_deploy && item_meta.kind != "grammar" {
+    let deploy_message = if auto_deploy && item_meta.kind == "schema" {
         tauri::async_runtime::spawn_blocking(|| deployer::trigger_deploy(None))
             .await
             .ok()
             .map(|r| r.message)
     } else {
+        if paused_server {
+            let _ = tauri::async_runtime::spawn_blocking(deployer::start_weasel_server).await;
+        }
         None
     };
 
@@ -1200,6 +1627,54 @@ pub async fn uninstall_schema(
         deploy_message,
         message: msg,
     })
+}
+
+fn replace_file_safely(staging: &Path, dest: &Path) -> Result<(), String> {
+    if dest.exists() {
+        if fs::remove_file(dest).is_err() {
+            // Windows 上若目标文件被内存映射（os error 1224），直接删除/截断会失败，
+            // 但将其重命名移走后再替换通常可以成功
+            let old_backup = dest.with_file_name(format!(
+                "{}.wt_old_{}",
+                dest.file_name().and_then(|n| n.to_str()).unwrap_or("file"),
+                Utc::now().timestamp_millis()
+            ));
+            fs::rename(dest, &old_backup).map_err(|e| {
+                format!(
+                    "目标文件 {} 正在被小狼毫或其它程序占用，无法替换: {e}",
+                    dest.display()
+                )
+            })?;
+            if let Err(e) = fs::rename(staging, dest) {
+                let _ = fs::rename(&old_backup, dest);
+                return Err(format!("替换文件 {} 失败: {e}", dest.display()));
+            }
+            let _ = fs::remove_file(&old_backup);
+            return Ok(());
+        }
+    }
+    fs::rename(staging, dest).map_err(|e| format!("替换文件 {} 失败: {e}", dest.display()))
+}
+
+pub fn decompress_gzip_file(src_gz: &Path, dest_path: &Path) -> Result<(), String> {
+    let in_file = fs::File::open(src_gz).map_err(|e| format!("打开 gzip 压缩文件失败: {e}"))?;
+    let mut decoder = flate2::read::GzDecoder::new(in_file);
+    if let Some(parent) = dest_path.parent() {
+        fs::create_dir_all(parent)
+            .map_err(|e| format!("创建目标目录 {} 失败: {e}", parent.display()))?;
+    }
+    let staging = dest_path.with_extension("downloading");
+    let mut out = fs::File::create(&staging).map_err(|e| format!("创建临时解压文件失败: {e}"))?;
+    std::io::copy(&mut decoder, &mut out).map_err(|e| {
+        let _ = fs::remove_file(&staging);
+        format!("gzip 解压失败: {e}")
+    })?;
+    out.flush().map_err(|e| {
+        let _ = fs::remove_file(&staging);
+        format!("刷新解压文件失败: {e}")
+    })?;
+    drop(out);
+    replace_file_safely(&staging, dest_path)
 }
 
 pub fn extract_zip_safely(zip_path: &Path, dest_dir: &Path) -> Result<(Vec<String>, usize), String> {
@@ -1249,8 +1724,12 @@ pub fn extract_zip_safely(zip_path: &Path, dest_dir: &Path) -> Result<(Vec<Strin
                 .map_err(|e| format!("创建目录 {} 失败: {e}", parent.display()))?;
         }
 
-        let mut out_file = fs::File::create(&target)
-            .map_err(|e| format!("写入文件 {} 失败: {e}", target.display()))?;
+        let staging = target.with_file_name(format!(
+            "{}.wt_tmp",
+            target.file_name().and_then(|n| n.to_str()).unwrap_or("entry")
+        ));
+        let mut out_file = fs::File::create(&staging)
+            .map_err(|e| format!("写入临时文件 {} 失败: {e}", staging.display()))?;
         let mut buf = [0u8; 64 * 1024];
         loop {
             let n = entry
@@ -1261,7 +1740,19 @@ pub fn extract_zip_safely(zip_path: &Path, dest_dir: &Path) -> Result<(Vec<Strin
             }
             out_file
                 .write_all(&buf[..n])
-                .map_err(|e| format!("解压写入失败: {e}"))?;
+                .map_err(|e| {
+                    let _ = fs::remove_file(&staging);
+                    format!("解压写入失败: {e}")
+                })?;
+        }
+        out_file.flush().map_err(|e| {
+            let _ = fs::remove_file(&staging);
+            format!("刷新临时文件失败: {e}")
+        })?;
+        drop(out_file);
+        if let Err(e) = replace_file_safely(&staging, &target) {
+            let _ = fs::remove_file(&staging);
+            return Err(e);
         }
         extracted_files.push(normalize_rel_path(&rel_path));
     }
@@ -1316,7 +1807,32 @@ pub async fn install_or_update(
         Ok(info) => info,
         Err(err) => {
             // Fall back to static default URL when available so users can still install even if GitHub API is rate-limited
-            if let Some(static_url) = item_meta.download_url.clone() {
+            let fallback_url = item_meta.download_url.clone().or_else(|| {
+                if item_id == "qwen14b_dicts" {
+                    qwen_dict_variants()
+                        .into_iter()
+                        .find(|v| v.id == effective_variant)
+                        .map(|v| {
+                            format!(
+                                "https://github.com/mizorewww/rime-qwen-freq/releases/latest/download/{}",
+                                v.asset_name
+                            )
+                        })
+                } else if item_id == "frost_cell_dicts" {
+                    frost_cell_dict_variants()
+                        .into_iter()
+                        .find(|v| v.id == effective_variant)
+                        .map(|v| {
+                            format!(
+                                "https://raw.githubusercontent.com/gaboolic/rime-frost/master/cn_dicts_cell/{}",
+                                v.asset_name
+                            )
+                        })
+                } else {
+                    None
+                }
+            });
+            if let Some(static_url) = fallback_url {
                 ResolvedRemoteInfo {
                     version: effective_variant.clone(),
                     updated_at: Utc::now().to_rfc3339(),
@@ -1442,6 +1958,12 @@ pub async fn install_or_update(
     let mut manifest = load_manifest(user_dir);
     let mut cleaned_old_files = 0usize;
 
+    // 解压/覆盖文件前静默暂停 WeaselServer，释放 lua/lunar.db 与 *.gram 等内存映射文件锁（避免 Windows os error 1224）
+    let paused_server = tauri::async_runtime::spawn_blocking(deployer::stop_weasel_server)
+        .await
+        .unwrap_or(false);
+    let mut resume_guard = deployer::WeaselServerResumeGuard::new(paused_server);
+
     // 干净安装模式：在解压新方案前自动清理其它已安装拼音方案的文件（保留语言模型与所有用户自定义配置）
     if clean_others && item_meta.kind == "schema" {
         let other_schema_ids: Vec<String> = base_catalog()
@@ -1484,21 +2006,87 @@ pub async fn install_or_update(
                 downloaded_bytes: downloaded,
                 total_bytes,
                 percent: Some(100),
-                message: "正在写入语言模型文件到用户目录...".to_string(),
+                message: if item_id == "qwen14b_grammar" {
+                    "正在解压并写入 Qwen3-14B 语言模型到用户目录...".to_string()
+                } else {
+                    "正在写入语言模型文件到用户目录...".to_string()
+                },
             },
         );
-        let dest_gram = u_path.join("wanxiang-lts-zh-hans.gram");
-        let staging_gram = u_path.join("wanxiang-lts-zh-hans.gram.downloading");
-        // Copy across drives safely (temp_dir may be on another volume than user_dir)
-        fs::copy(&temp_download_path, &staging_gram)
-            .map_err(|e| format!("复制模型文件失败: {e}"))?;
-        let _ = fs::remove_file(&temp_download_path);
-        if dest_gram.exists() {
-            let _ = fs::remove_file(&dest_gram);
+        let gram_filename = if item_id == "qwen14b_grammar" {
+            "qwen14b-zh-hans.gram"
+        } else {
+            "wanxiang-lts-zh-hans.gram"
+        };
+        let dest_gram = u_path.join(gram_filename);
+        if remote.download_url.ends_with(".gz") {
+            let temp_clone = temp_download_path.clone();
+            let dest_clone = dest_gram.clone();
+            let res = tauri::async_runtime::spawn_blocking(move || {
+                decompress_gzip_file(&temp_clone, &dest_clone)
+            })
+            .await
+            .map_err(|e| format!("解压线程异常: {e}"))?;
+            let _ = fs::remove_file(&temp_download_path);
+            res?;
+        } else {
+            let staging_gram = u_path.join(format!("{}.downloading", gram_filename));
+            // Copy across drives safely (temp_dir may be on another volume than user_dir)
+            fs::copy(&temp_download_path, &staging_gram)
+                .map_err(|e| format!("复制模型文件失败: {e}"))?;
+            let _ = fs::remove_file(&temp_download_path);
+            if dest_gram.exists() {
+                let _ = fs::remove_file(&dest_gram);
+            }
+            fs::rename(&staging_gram, &dest_gram)
+                .map_err(|e| format!("替换语言模型文件失败: {e}"))?;
         }
-        fs::rename(&staging_gram, &dest_gram)
-            .map_err(|e| format!("替换语言模型文件失败: {e}"))?;
-        (vec!["wanxiang-lts-zh-hans.gram".to_string()], 0usize)
+        (vec![gram_filename.to_string()], 0usize)
+    } else if item_meta.kind == "dict" {
+        emit_progress(
+            app,
+            SchemaInstallProgress {
+                item_id: item_id.to_string(),
+                stage: "extracting".to_string(),
+                downloaded_bytes: downloaded,
+                total_bytes,
+                percent: Some(100),
+                message: format!("正在写入扩展词库至 custom_dicts/{}.dict.yaml...", effective_variant),
+            },
+        );
+        let rel_dict = format!("custom_dicts/{}.dict.yaml", effective_variant);
+        let dest_dict = u_path.join(&rel_dict);
+        if remote.download_url.ends_with(".gz") {
+            let temp_clone = temp_download_path.clone();
+            let dest_clone = dest_dict.clone();
+            let res = tauri::async_runtime::spawn_blocking(move || {
+                decompress_gzip_file(&temp_clone, &dest_clone)
+            })
+            .await
+            .map_err(|e| format!("解压线程异常: {e}"))?;
+            let _ = fs::remove_file(&temp_download_path);
+            res?;
+        } else {
+            if let Some(parent) = dest_dict.parent() {
+                fs::create_dir_all(parent)
+                    .map_err(|e| format!("创建词库目录失败: {e}"))?;
+            }
+            let staging = dest_dict.with_extension("downloading");
+            fs::copy(&temp_download_path, &staging)
+                .map_err(|e| format!("复制词库文件失败: {e}"))?;
+            let _ = fs::remove_file(&temp_download_path);
+            if dest_dict.exists() {
+                let _ = fs::remove_file(&dest_dict);
+            }
+            fs::rename(&staging, &dest_dict)
+                .map_err(|e| format!("替换词库文件失败: {e}"))?;
+        }
+        // 保留已下载的其它同类扩展词库记录，支持按需累加安装多个词库
+        let mut merged = previous_files.clone();
+        if !merged.contains(&rel_dict) {
+            merged.push(rel_dict);
+        }
+        (merged, 0usize)
     } else {
         emit_progress(
             app,
@@ -1540,6 +2128,13 @@ pub async fn install_or_update(
         cleaned_old_files += remove_files_and_prune_empty_dirs(u_path, &previous_files, &keep_set);
     }
 
+    let mut variant_versions = manifest
+        .records
+        .get(item_id)
+        .map(|r| r.variant_versions.clone())
+        .unwrap_or_default();
+    variant_versions.insert(effective_variant.clone(), remote.version.clone());
+
     let extracted_files = extracted_file_list.len();
     manifest.records.insert(
         item_id.to_string(),
@@ -1551,6 +2146,7 @@ pub async fn install_or_update(
             installed_at: Utc::now().to_rfc3339(),
             source_url: remote.download_url.clone(),
             files: extracted_file_list,
+            variant_versions,
         },
     );
     let _ = save_manifest(user_dir, &manifest);
@@ -1570,13 +2166,24 @@ pub async fn install_or_update(
         let deploy_res = tauri::async_runtime::spawn_blocking(|| deployer::trigger_deploy(None))
             .await
             .ok();
+        if deploy_res.as_ref().map(|r| r.success).unwrap_or(false) {
+            // trigger_deploy 成功时内部已自动拉起 WeaselServer
+            resume_guard.disarm();
+        }
+        drop(resume_guard);
         deploy_res.map(|r| r.message)
     } else {
+        drop(resume_guard);
         None
     };
 
     let done_msg = if item_meta.kind == "grammar" {
-        format!("语言模型已成功安装到用户目录 ({})", remote.version)
+        format!("{} 已成功安装到用户目录 ({})", item_meta.name, remote.version)
+    } else if item_meta.kind == "dict" {
+        format!(
+            "已下载并解压扩展词库 custom_dicts/{}.dict.yaml ({})，可在「拼音方案与词库 → 自定义外挂词库」中勾选挂载",
+            effective_variant, remote.version
+        )
     } else {
         let mut extras = Vec::new();
         if cleaned_old_files > 0 {

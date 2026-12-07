@@ -408,13 +408,14 @@ fn get_schema_store_catalog(user_dir: String) -> Vec<schema_store::SchemaStoreIt
 async fn check_schema_store_updates(
     user_dir: String,
     selected_variants: Option<std::collections::HashMap<String, String>>,
+    only_item_id: Option<String>,
 ) -> Result<Vec<schema_store::SchemaStoreItem>, String> {
     let actual_dir = if user_dir.trim().is_empty() {
         inspect_environment().rime_user_dir
     } else {
         user_dir
     };
-    schema_store::check_all_updates(&actual_dir, selected_variants).await
+    schema_store::check_all_updates(&actual_dir, selected_variants, only_item_id).await
 }
 
 #[tauri::command]
@@ -1195,11 +1196,42 @@ reduce_english_filter:
 
         // 3. 验证目录探测、清单读写与更新比较逻辑
         std::fs::write(temp_dir.join("wanxiang-lts-zh-hans.gram"), b"gram").unwrap();
+
+        // 测试 gzip 解压（模拟 Qwen3-14B 模型与校准词库）
+        let gz_src = temp_dir.join("qwen14b-zh-hans.gram.gz");
+        {
+            use flate2::write::GzEncoder;
+            use flate2::Compression;
+            let f = std::fs::File::create(&gz_src).unwrap();
+            let mut enc = GzEncoder::new(f, Compression::default());
+            enc.write_all(b"QWEN14B_GRAM_PAYLOAD").unwrap();
+            enc.finish().unwrap();
+        }
+        schema_store::decompress_gzip_file(&gz_src, &temp_dir.join("qwen14b-zh-hans.gram")).unwrap();
+        assert_eq!(
+            std::fs::read(temp_dir.join("qwen14b-zh-hans.gram")).unwrap(),
+            b"QWEN14B_GRAM_PAYLOAD"
+        );
+        std::fs::create_dir_all(temp_dir.join("custom_dicts")).unwrap();
+        std::fs::write(temp_dir.join("custom_dicts/cs_ai.dict.yaml"), "name: cs_ai\n").unwrap();
+        std::fs::write(temp_dir.join("custom_dicts/idiom.dict.yaml"), "name: idiom\n").unwrap();
+
         let catalog = schema_store::get_catalog_with_local_state(u_str);
-        assert_eq!(catalog.len(), 6, "应包含 5 个开源方案 + 1 个万象语法模型");
+        assert_eq!(catalog.len(), 9, "应包含 5 个开源方案 + 2 个语法模型 + 2 个扩展词库包");
 
         let wx = catalog.iter().find(|i| i.id == "wanxiang").unwrap();
         assert_eq!(wx.variants.len(), 12, "万象应包含 Base/Lite/Pure + 9 种 Pro 辅助码变体");
+
+        let qwen_gram = catalog.iter().find(|i| i.id == "qwen14b_grammar").unwrap();
+        assert!(qwen_gram.detected_locally);
+        let qwen_dicts = catalog.iter().find(|i| i.id == "qwen14b_dicts").unwrap();
+        assert_eq!(qwen_dicts.variants.len(), 6);
+        assert!(qwen_dicts.detected_locally);
+        assert_eq!(qwen_dicts.installed_variants, vec!["cs_ai".to_string()]);
+        let frost_cells = catalog.iter().find(|i| i.id == "frost_cell_dicts").unwrap();
+        assert_eq!(frost_cells.variants.len(), 23);
+        assert!(frost_cells.detected_locally);
+        assert_eq!(frost_cells.installed_variants, vec!["idiom".to_string()]);
 
         let harry = catalog.iter().find(|i| i.id == "rime_ice_harry").unwrap();
         assert!(harry.detected_locally);
@@ -1242,6 +1274,7 @@ reduce_english_filter:
                     "lua/dict_comment_filter.lua".to_string(),
                     "default.custom.yaml".to_string(), // 即使清单误包含，也必须被保护
                 ],
+                variant_versions: std::collections::HashMap::new(),
             },
         );
         let removed = schema_store::uninstall_item_files_internal(u_str, "rime_ice_harry", &mut manifest);

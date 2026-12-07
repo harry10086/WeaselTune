@@ -3,6 +3,7 @@ import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
 import {
   AlertCircle,
+  BookMarked,
   CheckCircle2,
   Cpu,
   Download,
@@ -81,15 +82,18 @@ export const SchemaStoreView: React.FC<SchemaStoreViewProps> = ({
   const [items, setItems] = useState<SchemaStoreItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [checkingUpdates, setCheckingUpdates] = useState(false);
+  const [checkingItemId, setCheckingItemId] = useState<string | null>(null);
   const [lastCheckedAt, setLastCheckedAt] = useState<string | null>(null);
   const [installingId, setInstallingId] = useState<string | null>(null);
   const [uninstallingId, setUninstallingId] = useState<string | null>(null);
   const [confirmUninstallId, setConfirmUninstallId] = useState<string | null>(null);
   const [progressMap, setProgressMap] = useState<Record<string, SchemaInstallProgress>>({});
 
-  // Selected variant per item (mainly for wanxiang: base / lite / pure / pro-zrm ...)
+  // Selected variant per item (wanxiang: base/lite/pure/pro-*; qwen14b_dicts: cs_ai/...; frost_cell_dicts: idiom/...)
   const [selectedVariants, setSelectedVariants] = useState<Record<string, string>>({
     wanxiang: 'base',
+    qwen14b_dicts: 'cs_ai',
+    frost_cell_dicts: 'idiom',
   });
 
   // Mirror settings persisted in localStorage
@@ -183,6 +187,7 @@ export const SchemaStoreView: React.FC<SchemaStoreViewProps> = ({
       const updated = await invoke<SchemaStoreItem[]>('check_schema_store_updates', {
         userDir: userDir || '',
         selectedVariants,
+        onlyItemId: null,
       });
       setItems(updated);
       const now = new Date();
@@ -204,6 +209,72 @@ export const SchemaStoreView: React.FC<SchemaStoreViewProps> = ({
       showToast(`检查更新失败: ${err?.toString() || err}`, 'error');
     } finally {
       setCheckingUpdates(false);
+    }
+  };
+
+  const handleCheckSingleItemUpdate = async (item: SchemaStoreItem) => {
+    if (checkingUpdates || checkingItemId || installingId || uninstallingId) return;
+    setCheckingItemId(item.id);
+    try {
+      const updated = await invoke<SchemaStoreItem[]>('check_schema_store_updates', {
+        userDir: userDir || '',
+        selectedVariants,
+        onlyItemId: item.id,
+      });
+      setItems((prev) =>
+        updated.map((fresh) => {
+          if (fresh.id === item.id) return fresh;
+          const old = prev.find((o) => o.id === fresh.id);
+          return old
+            ? {
+                ...fresh,
+                latest_version: old.latest_version,
+                latest_updated_at: old.latest_updated_at,
+                latest_notes: old.latest_notes,
+                asset_size_bytes: old.asset_size_bytes,
+                has_update: old.has_update,
+                check_error: old.check_error,
+              }
+            : fresh;
+        })
+      );
+      const now = new Date();
+      setLastCheckedAt(
+        `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}:${String(
+          now.getSeconds()
+        ).padStart(2, '0')}`
+      );
+      const found = updated.find((i) => i.id === item.id);
+      if (!found) return;
+      if (found.check_error) {
+        showToast(`检查更新失败: ${found.check_error}`, 'error');
+        return;
+      }
+      const curVar = selectedVariants[item.id] || item.default_variant;
+      const isDict = item.kind === 'dict';
+      const installedVer = isDict
+        ? found.installed_variant_versions?.[curVar]
+        : found.installed_version;
+      const hasUpd = isDict
+        ? Boolean(found.latest_version && installedVer && installedVer !== found.latest_version) ||
+          (Boolean(found.latest_version) && !installedVer && (found.installed_variants || []).includes(curVar))
+        : found.has_update;
+
+      if (hasUpd) {
+        showToast(
+          `发现新版本 (${found.latest_version})！点击「立即更新」即可下载变更文件`,
+          'success'
+        );
+      } else {
+        showToast(
+          `当前已是最新版本 (${found.latest_version || installedVer || '最新'})，无需重复下载`,
+          'success'
+        );
+      }
+    } catch (err: any) {
+      showToast(`检查更新失败: ${err?.toString() || err}`, 'error');
+    } finally {
+      setCheckingItemId(null);
     }
   };
 
@@ -233,8 +304,8 @@ export const SchemaStoreView: React.FC<SchemaStoreViewProps> = ({
         itemId: item.id,
         variantId: chosenVariant,
         mirrorPrefix: effectiveMirrorPrefix || null,
-        autoDeploy: item.kind === 'grammar' ? false : autoDeploy,
-        cleanOthers: item.kind === 'grammar' ? false : cleanOthers,
+        autoDeploy: item.kind === 'schema' ? autoDeploy : false,
+        cleanOthers: item.kind === 'schema' ? cleanOthers : false,
       });
 
       showToast(res.message, 'success');
@@ -319,8 +390,9 @@ export const SchemaStoreView: React.FC<SchemaStoreViewProps> = ({
     [items]
   );
 
-  const schemaItems = useMemo(() => items.filter((i) => i.kind !== 'grammar'), [items]);
+  const schemaItems = useMemo(() => items.filter((i) => i.kind === 'schema'), [items]);
   const grammarItems = useMemo(() => items.filter((i) => i.kind === 'grammar'), [items]);
+  const dictItems = useMemo(() => items.filter((i) => i.kind === 'dict'), [items]);
 
   const renderStatusBadge = (item: SchemaStoreItem) => {
     if (item.has_update) {
@@ -537,18 +609,132 @@ export const SchemaStoreView: React.FC<SchemaStoreViewProps> = ({
     );
   };
 
+  const renderDictVariantPicker = (item: SchemaStoreItem) => {
+    const curVariantId = selectedVariants[item.id] || item.default_variant || 'cs_ai';
+    const curVariant = item.variants.find((v) => v.id === curVariantId) || item.variants[0];
+    const installedSet = new Set(item.installed_variants || []);
+
+    return (
+      <div
+        style={{
+          padding: '14px 16px',
+          borderRadius: '10px',
+          backgroundColor: 'var(--bg-tertiary)',
+          border: '1px solid var(--border)',
+          display: 'flex',
+          flexDirection: 'column',
+          gap: '10px',
+        }}
+      >
+        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '8px' }}>
+          <span style={{ fontSize: '12px', fontWeight: 700, color: 'var(--text-main)' }}>
+            选择要下载的校准词库（支持按需逐个安装多个，已下载 {installedSet.size} / {item.variants.length}）
+          </span>
+          {curVariant && (
+            <span className="mono" style={{ fontSize: '11px', color: 'var(--text-dim)' }}>
+              保存至: custom_dicts/{curVariant.id}.dict.yaml
+            </span>
+          )}
+        </div>
+
+        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(210px, 1fr))', gap: '8px' }}>
+          {item.variants.map((v) => {
+            const active = curVariantId === v.id;
+            const isDownloaded = installedSet.has(v.id);
+            return (
+              <button
+                key={v.id}
+                type="button"
+                onClick={() => setSelectedVariants((prev) => ({ ...prev, [item.id]: v.id }))}
+                style={{
+                  padding: '9px 12px',
+                  borderRadius: '8px',
+                  border: active ? '1px solid var(--border-accent)' : '1px solid var(--border)',
+                  backgroundColor: active ? 'var(--accent-glow)' : 'var(--bg-card)',
+                  color: active ? 'var(--accent)' : 'var(--text-primary)',
+                  cursor: 'pointer',
+                  textAlign: 'left',
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'space-between',
+                  gap: '8px',
+                }}
+              >
+                <span style={{ fontSize: '12.5px', fontWeight: active ? 700 : 600 }}>
+                  {v.label}
+                </span>
+                {isDownloaded && (
+                  <span
+                    style={{
+                      fontSize: '10px',
+                      fontWeight: 700,
+                      padding: '1px 6px',
+                      borderRadius: '4px',
+                      backgroundColor: 'rgba(52, 211, 153, 0.16)',
+                      color: 'var(--accent-green)',
+                      flexShrink: 0,
+                    }}
+                  >
+                    已下载
+                  </span>
+                )}
+              </button>
+            );
+          })}
+        </div>
+
+        {curVariant && (
+          <div
+            style={{
+              fontSize: '12px',
+              color: 'var(--text-muted)',
+              lineHeight: 1.55,
+              padding: '8px 10px',
+              borderRadius: '8px',
+              backgroundColor: 'var(--bg-card)',
+              border: '1px solid var(--border-light)',
+            }}
+          >
+            <strong style={{ color: 'var(--text-main)' }}>{curVariant.label}：</strong>
+            {curVariant.description}
+          </div>
+        )}
+      </div>
+    );
+  };
+
   const renderCard = (item: SchemaStoreItem) => {
     const isBusy = installingId === item.id;
+    const isCheckingThis = checkingItemId === item.id;
     const progress = progressMap[item.id];
     const isWanxiang = item.id === 'wanxiang';
     const isGrammar = item.kind === 'grammar';
+    const isDict = item.kind === 'dict';
+    const curVariantId = selectedVariants[item.id] || item.default_variant;
+    const selectedDictInstalled =
+      isDict && (item.installed_variants || []).includes(curVariantId);
+    const selectedDictInstalledVer = isDict
+      ? item.installed_variant_versions?.[curVariantId]
+      : item.installed_version;
+    const isSelectedInstalled = isDict ? selectedDictInstalled : item.installed;
+    const itemHasUpdate = isDict
+      ? selectedDictInstalled &&
+        Boolean(item.latest_version) &&
+        selectedDictInstalledVer !== item.latest_version
+      : item.has_update;
 
-    let actionLabel = item.has_update
-      ? '一键更新'
-      : item.installed
-        ? '重新安装 / 更新'
-        : '一键下载安装';
-    if (isBusy) {
+    let actionLabel = !isSelectedInstalled
+      ? isDict
+        ? '下载所选词库'
+        : '一键下载安装'
+      : itemHasUpdate
+        ? isDict
+          ? '立即更新词库'
+          : '立即更新'
+        : '检查更新';
+    if (isCheckingThis) {
+      actionLabel = '正在检查...';
+    } else if (isBusy) {
       actionLabel =
         progress?.stage === 'extracting'
           ? '正在解压...'
@@ -556,6 +742,8 @@ export const SchemaStoreView: React.FC<SchemaStoreViewProps> = ({
             ? '正在部署...'
             : '正在下载...';
     }
+
+    const shouldCheckFirst = isSelectedInstalled && !itemHasUpdate;
 
     return (
       <div
@@ -567,7 +755,7 @@ export const SchemaStoreView: React.FC<SchemaStoreViewProps> = ({
           display: 'flex',
           flexDirection: 'column',
           gap: '14px',
-          gridColumn: isWanxiang ? '1 / -1' : undefined,
+          gridColumn: isWanxiang || isDict ? '1 / -1' : undefined,
           border: item.has_update ? '1px solid rgba(251, 191, 36, 0.45)' : '1px solid var(--border)',
         }}
       >
@@ -579,15 +767,23 @@ export const SchemaStoreView: React.FC<SchemaStoreViewProps> = ({
                 width: '40px',
                 height: '40px',
                 borderRadius: '10px',
-                backgroundColor: isGrammar ? 'rgba(192, 132, 252, 0.14)' : 'var(--accent-glow)',
-                color: isGrammar ? 'var(--accent-purple)' : 'var(--accent)',
+                backgroundColor: isGrammar
+                  ? 'rgba(192, 132, 252, 0.14)'
+                  : isDict
+                    ? 'rgba(52, 211, 153, 0.14)'
+                    : 'var(--accent-glow)',
+                color: isGrammar
+                  ? 'var(--accent-purple)'
+                  : isDict
+                    ? 'var(--accent-green)'
+                    : 'var(--accent)',
                 display: 'flex',
                 alignItems: 'center',
                 justifyContent: 'center',
                 flexShrink: 0,
               }}
             >
-              {isGrammar ? <Cpu size={20} /> : <Package size={20} />}
+              {isGrammar ? <Cpu size={20} /> : isDict ? <BookMarked size={20} /> : <Package size={20} />}
             </div>
             <div style={{ minWidth: 0 }}>
               <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
@@ -689,13 +885,43 @@ export const SchemaStoreView: React.FC<SchemaStoreViewProps> = ({
               )
             )}
 
+            {shouldCheckFirst && (
+              <button
+                type="button"
+                disabled={Boolean(installingId || uninstallingId || checkingItemId)}
+                onClick={() => handleInstallOrUpdate(item)}
+                title="强制重新下载并覆盖当前文件"
+                style={{
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: '4px',
+                  padding: '8px 10px',
+                  borderRadius: '8px',
+                  border: '1px solid var(--border)',
+                  backgroundColor: 'var(--bg-tertiary)',
+                  color: 'var(--text-muted)',
+                  fontSize: '12px',
+                  fontWeight: 600,
+                  cursor: installingId || uninstallingId || checkingItemId ? 'not-allowed' : 'pointer',
+                  opacity: installingId || uninstallingId || checkingItemId ? 0.45 : 1,
+                }}
+              >
+                <Download size={13} />
+                <span>重装</span>
+              </button>
+            )}
+
             <button
               type="button"
-              className={item.has_update || !item.installed ? 'btn-primary' : undefined}
-              disabled={Boolean(installingId || uninstallingId)}
-              onClick={() => handleInstallOrUpdate(item)}
+              className={itemHasUpdate || !isSelectedInstalled ? 'btn-primary' : undefined}
+              disabled={Boolean(installingId || uninstallingId || checkingItemId)}
+              onClick={() =>
+                shouldCheckFirst
+                  ? handleCheckSingleItemUpdate(item)
+                  : handleInstallOrUpdate(item)
+              }
               style={
-                item.has_update || !item.installed
+                itemHasUpdate || !isSelectedInstalled
                   ? {
                       display: 'inline-flex',
                       alignItems: 'center',
@@ -703,7 +929,7 @@ export const SchemaStoreView: React.FC<SchemaStoreViewProps> = ({
                       padding: '8px 16px',
                       borderRadius: '8px',
                       fontSize: '13px',
-                      cursor: installingId || uninstallingId ? 'not-allowed' : 'pointer',
+                      cursor: installingId || uninstallingId || checkingItemId ? 'not-allowed' : 'pointer',
                       opacity: (installingId && !isBusy) || uninstallingId ? 0.5 : 1,
                       flexShrink: 0,
                     }
@@ -718,13 +944,19 @@ export const SchemaStoreView: React.FC<SchemaStoreViewProps> = ({
                       color: 'var(--accent)',
                       fontSize: '13px',
                       fontWeight: 600,
-                      cursor: installingId || uninstallingId ? 'not-allowed' : 'pointer',
+                      cursor: installingId || uninstallingId || checkingItemId ? 'not-allowed' : 'pointer',
                       opacity: (installingId && !isBusy) || uninstallingId ? 0.5 : 1,
                       flexShrink: 0,
                     }
               }
             >
-              {isBusy ? <RefreshCw size={14} className="spin" /> : <Download size={14} />}
+              {isBusy || isCheckingThis ? (
+                <RefreshCw size={14} className="spin" />
+              ) : shouldCheckFirst ? (
+                <RefreshCw size={14} />
+              ) : (
+                <Download size={14} />
+              )}
               <span>{actionLabel}</span>
             </button>
           </div>
@@ -755,6 +987,9 @@ export const SchemaStoreView: React.FC<SchemaStoreViewProps> = ({
 
         {/* 万象多版本选择器 */}
         {isWanxiang && item.variants.length > 0 && renderWanxiangVariantPicker(item)}
+
+        {/* Qwen3-14B 可选扩展词库选择器 */}
+        {isDict && item.variants.length > 0 && renderDictVariantPicker(item)}
 
         {/* 版本对比与远程状态行 */}
         <div
@@ -1119,17 +1354,35 @@ export const SchemaStoreView: React.FC<SchemaStoreViewProps> = ({
           {/* 语法语言模型专区 */}
           {grammarItems.length > 0 && (
             <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
-              <div style={{ display: 'flex', alignItems: 'center', gap: '8px', paddingLeft: '4px' }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '8px', paddingLeft: '4px', flexWrap: 'wrap' }}>
                 <Cpu size={16} color="var(--accent-purple)" />
                 <span style={{ fontSize: '14px', fontWeight: 700, color: 'var(--text-main)' }}>
-                  Octagram 语法语言模型下载
+                  Octagram 语法语言模型下载（可按体积与场景自由选用）
                 </span>
                 <span style={{ fontSize: '12px', color: 'var(--text-dim)' }}>
-                  下载后可在「拼音方案与词库 → Octagram 上下文语言模型」中直接启用
+                  下载后可在「拼音方案与词库 → Octagram 上下文语言模型」中自由切换启用
+                </span>
+              </div>
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(420px, 1fr))', gap: '16px' }}>
+                {grammarItems.map(renderCard)}
+              </div>
+            </div>
+          )}
+
+          {/* Qwen3-14B 校准扩展词库专区 */}
+          {dictItems.length > 0 && (
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '8px', paddingLeft: '4px', flexWrap: 'wrap' }}>
+                <BookMarked size={16} color="var(--accent-green)" />
+                <span style={{ fontSize: '14px', fontWeight: 700, color: 'var(--text-main)' }}>
+                  可选扩展词库（Qwen 校准词库 / 白霜细胞词库）
+                </span>
+                <span style={{ fontSize: '12px', color: 'var(--text-dim)' }}>
+                  下载解压至 <code className="mono">custom_dicts/</code> 后，可在「拼音方案与词库 → 自定义外挂词库」中按需勾选挂载
                 </span>
               </div>
               <div style={{ display: 'grid', gridTemplateColumns: '1fr', gap: '14px' }}>
-                {grammarItems.map(renderCard)}
+                {dictItems.map(renderCard)}
               </div>
             </div>
           )}
