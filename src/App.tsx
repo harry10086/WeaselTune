@@ -1024,6 +1024,8 @@ export function App() {
                   deploying={deploying}
                   lastDeployResult={lastDeployResult}
                   onNavigate={setActiveTab}
+                  enableGrammar={Boolean(config?.rime_ice_toggles?.enable_grammar)}
+                  activeGrammarModel={config?.rime_ice_toggles?.grammar_model || ''}
                 />
               )}
 

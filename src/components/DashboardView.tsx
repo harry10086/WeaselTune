@@ -11,6 +11,8 @@ interface DashboardViewProps {
   deploying: boolean;
   lastDeployResult: DeployResult | null;
   onNavigate: (tab: string) => void;
+  enableGrammar?: boolean;
+  activeGrammarModel?: string;
 }
 
 export const DashboardView: React.FC<DashboardViewProps> = ({
@@ -21,6 +23,8 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   deploying,
   lastDeployResult,
   onNavigate,
+  enableGrammar = false,
+  activeGrammarModel = '',
 }) => {
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: '22px' }}>
@@ -267,28 +271,117 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
         </div>
 
         {/* 本地语言模型诊断卡片 */}
-        {env?.available_grammar_models && env.available_grammar_models.length > 0 && (
-          <div
-            className="glass-panel glow-card"
-            style={{ padding: '20px', borderRadius: '14px', display: 'flex', flexDirection: 'column', gap: '10px' }}
-          >
-            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-              <div style={{ display: 'flex', alignItems: 'center', gap: '8px', color: 'var(--text-dim)', fontSize: '13px', fontWeight: 600 }}>
-                <Cpu size={18} color="#0284c7" />
-                <span>Octagram 语言模型</span>
+        {env?.available_grammar_models && env.available_grammar_models.length > 0 && (() => {
+          const normalizedActive = activeGrammarModel.trim().replace(/\.gram$/i, '').toLowerCase();
+          const activeModelObj = enableGrammar
+            ? env.available_grammar_models.find(
+                (m) =>
+                  m.name.toLowerCase() === normalizedActive ||
+                  m.filename.toLowerCase() === activeGrammarModel.trim().toLowerCase()
+              )
+            : undefined;
+          const displayActiveName = enableGrammar
+            ? activeModelObj?.filename || (activeGrammarModel.trim() ? `${activeGrammarModel.trim()}.gram` : '')
+            : '';
+
+          return (
+            <div
+              className="glass-panel glow-card"
+              style={{ padding: '20px', borderRadius: '14px', display: 'flex', flexDirection: 'column', gap: '10px' }}
+            >
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px' }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: '8px', color: 'var(--text-dim)', fontSize: '13px', fontWeight: 600 }}>
+                  <Cpu size={18} color="var(--accent)" />
+                  <span>Octagram 语言模型</span>
+                </div>
+                {enableGrammar && displayActiveName ? (
+                  <span style={{ color: '#22c55e', fontSize: '12px', fontWeight: 700, display: 'flex', alignItems: 'center', gap: '4px' }}>
+                    <CheckCircle2 size={14} /> 已启用 · 共 {env.available_grammar_models.length} 个
+                  </span>
+                ) : (
+                  <span style={{ color: 'var(--text-dim)', fontSize: '12px', fontWeight: 600 }}>
+                    未启用 · 本地 {env.available_grammar_models.length} 个
+                  </span>
+                )}
               </div>
-              <span style={{ color: '#22c55e', fontSize: '13px', fontWeight: 700, display: 'flex', alignItems: 'center', gap: '4px' }}>
-                <CheckCircle2 size={15} /> 已就绪 ({env.available_grammar_models.length})
-              </span>
+
+              {/* 当前正在使用的模型主展示 */}
+              <div style={{ fontSize: '16px', fontWeight: 700, color: 'var(--text-main)', wordBreak: 'break-all' }}>
+                {enableGrammar && displayActiveName ? displayActiveName : '当前未启用语言模型'}
+              </div>
+
+              {/* 本地已识别模型清单，明确标出当前正在使用哪一个 */}
+              <div style={{ display: 'flex', flexDirection: 'column', gap: '6px', marginTop: '2px' }}>
+                {env.available_grammar_models.map((m) => {
+                  const isInUse =
+                    enableGrammar &&
+                    (m.name.toLowerCase() === normalizedActive ||
+                      m.filename.toLowerCase() === activeGrammarModel.trim().toLowerCase());
+                  return (
+                    <div
+                      key={m.name}
+                      style={{
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'space-between',
+                        gap: '8px',
+                        padding: '6px 10px',
+                        borderRadius: '8px',
+                        backgroundColor: isInUse ? 'var(--accent-glow)' : 'var(--bg-tertiary)',
+                        border: isInUse ? '1px solid var(--border-accent)' : '1px solid var(--border)',
+                        fontSize: '12px',
+                      }}
+                    >
+                      <span
+                        className="mono"
+                        style={{
+                          color: isInUse ? 'var(--accent)' : 'var(--text-primary)',
+                          fontWeight: isInUse ? 700 : 500,
+                          overflow: 'hidden',
+                          textOverflow: 'ellipsis',
+                          whiteSpace: 'nowrap',
+                        }}
+                        title={m.filename}
+                      >
+                        {m.filename}
+                      </span>
+                      <div style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', flexShrink: 0 }}>
+                        <span style={{ fontSize: '11px', color: 'var(--text-dim)' }}>{m.size_formatted}</span>
+                        {isInUse ? (
+                          <span
+                            style={{
+                              fontSize: '10px',
+                              fontWeight: 700,
+                              padding: '1px 6px',
+                              borderRadius: '4px',
+                              backgroundColor: 'rgba(52, 211, 153, 0.18)',
+                              color: 'var(--accent-green)',
+                            }}
+                          >
+                            使用中
+                          </span>
+                        ) : (
+                          <span
+                            style={{
+                              fontSize: '10px',
+                              fontWeight: 600,
+                              padding: '1px 6px',
+                              borderRadius: '4px',
+                              backgroundColor: 'var(--bg-elevated)',
+                              color: 'var(--text-dim)',
+                            }}
+                          >
+                            已就绪
+                          </span>
+                        )}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
             </div>
-            <div style={{ fontSize: '17px', fontWeight: 700, color: 'var(--text-main)', wordBreak: 'break-all' }}>
-              {env.available_grammar_models[0].filename}
-            </div>
-            <div style={{ fontSize: '12px', color: 'var(--text-dim)' }}>
-              文件大小: {env.available_grammar_models[0].size_formatted} · 整句预测加权
-            </div>
-          </div>
-        )}
+          );
+        })()}
       </div>
 
       {/* 快捷配置引导入口 */}
