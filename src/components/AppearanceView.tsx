@@ -203,7 +203,8 @@ export const AppearanceView: React.FC<AppearanceViewProps> = ({
     { key: 'hilited_candidate_back_color', label: '高亮候选背景', desc: '首选词/当前选中项底色' },
     { key: 'hilited_candidate_text_color', label: '高亮候选文字', desc: '首选词前景色' },
     { key: 'candidate_text_color', label: '普通候选文字', desc: '其余备选字文字颜色' },
-    { key: 'border_color', label: '边框颜色', desc: '候选窗口外框线颜色' },
+    { key: 'label_color', label: '普通序号标签', desc: '非高亮候选项的 1 2 3 序号颜色' },
+    { key: 'border_color', label: '边框颜色', desc: '候选窗口外框线颜色（边框宽度 > 0 时生效）' },
     { key: 'comment_text_color', label: '普通拼音/释义', desc: '普通候选词的拼音或释义提示颜色' },
     { key: 'hilited_comment_text_color', label: '高亮拼音/释义', desc: '高亮选区内的拼音或释义提示颜色' },
   ];
@@ -1331,7 +1332,11 @@ hilited_candidate_label_color: 0xFFD9F99D`;
             <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '8px' }}>
               <div>
                 <label style={{ fontSize: '13px', color: 'var(--text-muted)', fontWeight: 600 }}>编码与候选间距 (spacing)</label>
-                <div style={{ fontSize: '11px', color: 'var(--text-dim)' }}>输入中的拼音编码区与下方/右侧候选词区域的距离</div>
+                <div style={{ fontSize: '11px', color: styleConfig.inline_preedit ? 'var(--accent-amber)' : 'var(--text-dim)' }}>
+                  {styleConfig.inline_preedit
+                    ? '当前已开启行内预编辑（框内无编码区），关闭行内预编辑后此间距才生效'
+                    : '输入中的拼音编码区与下方/右侧候选词区域的距离'}
+                </div>
               </div>
               <span style={{ fontSize: '14px', color: '#06b6d4', fontWeight: 700 }}>{styleConfig.spacing ?? 10} px</span>
             </div>

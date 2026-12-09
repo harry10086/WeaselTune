@@ -42,21 +42,28 @@ export const CandidatePreview: React.FC<CandidatePreviewProps> = ({
     { num: 10, text: '无聊', comment: showSpelling ? 'wú liáo' : (showDictComment ? 'boring' : '') },
   ].slice(0, styleConfig.page_size || 5);
 
+  const borderWidth = styleConfig.border_width ?? 0;
+  const cornerRadius = styleConfig.corner_radius ?? 8;
+  const marginX = styleConfig.margin_x ?? 8;
+  const marginY = styleConfig.margin_y ?? 8;
+  const effectiveFontPoint = styleConfig.font_point ?? 14;
+  const effectiveLabelPoint = styleConfig.label_font_point ?? Math.max(10, effectiveFontPoint - 1);
+  const effectiveCommentPoint = styleConfig.comment_font_point ?? Math.max(10, effectiveFontPoint - 1);
+
   const containerStyle: React.CSSProperties = {
     backgroundColor: currentScheme.back_color,
-    border: `${styleConfig.border_width || 1}px solid ${currentScheme.border_color}`,
-    borderRadius: `${styleConfig.corner_radius || 8}px`,
-    fontFamily: styleConfig.font_face || 'Segoe UI, Microsoft YaHei, sans-serif',
+    border: borderWidth > 0 ? `${borderWidth}px solid ${currentScheme.border_color}` : 'none',
+    borderRadius: `${cornerRadius}px`,
+    fontFamily: styleConfig.font_face || 'Segoe UI, Microsoft YaHei UI, sans-serif',
     boxShadow:
       styleConfig.shadow_radius !== undefined && styleConfig.shadow_radius > 0
-        ? `0 ${styleConfig.shadow_radius * 2}px ${styleConfig.shadow_radius * 4}px rgba(0, 0, 0, 0.45)`
-        : styleConfig.shadow_radius === 0
-        ? 'none'
-        : '0 14px 32px rgba(0, 0, 0, 0.35)',
-    padding: `${styleConfig.margin_y ?? 8}px ${styleConfig.margin_x ?? 12}px`,
+        ? `0 ${styleConfig.shadow_radius * 2}px ${styleConfig.shadow_radius * 4}px rgba(0, 0, 0, 0.35)`
+        : '0 4px 16px rgba(0, 0, 0, 0.14)',
+    padding: `${marginY}px ${marginX}px`,
     display: 'inline-flex',
     flexDirection: 'column',
     gap: `${styleConfig.spacing ?? 10}px`,
+    overflow: 'hidden',
     transition: 'all 0.2s cubic-bezier(0.16, 1, 0.3, 1)',
   };
 
@@ -158,8 +165,7 @@ export const CandidatePreview: React.FC<CandidatePreviewProps> = ({
           {!styleConfig.inline_preedit && (
             <div
               style={{
-                paddingBottom: '8px',
-                borderBottom: `1px solid ${currentScheme.border_color}`,
+                padding: '6px 12px',
                 display: 'flex',
                 alignItems: 'center',
                 justifyContent: 'space-between',
@@ -167,32 +173,23 @@ export const CandidatePreview: React.FC<CandidatePreviewProps> = ({
               }}
             >
               <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
-                <span style={{ fontSize: '11px', color: currentScheme.label_color, fontWeight: 700 }}>拼音:</span>
+                <span style={{ fontSize: `${effectiveLabelPoint}pt`, color: currentScheme.text_color, fontWeight: 500 }}>
+                  wu
+                </span>
                 <span
                   className="mono"
                   style={{
                     color: currentScheme.hilited_text_color || currentScheme.text_color,
-                    fontWeight: 700,
-                    fontSize: `${styleConfig.font_point || 14}px`,
-                    textDecoration: 'underline',
-                    textDecorationColor: currentScheme.hilited_back_color,
+                    backgroundColor: currentScheme.hilited_back_color || 'transparent',
+                    padding: '1px 6px',
+                    borderRadius: '4px',
+                    fontWeight: 500,
+                    fontSize: `${effectiveFontPoint}pt`,
                   }}
                 >
-                  wusong
+                  song
                 </span>
               </div>
-              <span
-                style={{
-                  fontSize: '10px',
-                  color: '#fbbf24',
-                  backgroundColor: 'rgba(251, 191, 36, 0.12)',
-                  padding: '1px 6px',
-                  borderRadius: '4px',
-                  fontWeight: 600,
-                }}
-              >
-                框内预编辑
-              </span>
             </div>
           )}
 
@@ -201,7 +198,7 @@ export const CandidatePreview: React.FC<CandidatePreviewProps> = ({
             style={{
               display: 'flex',
               flexDirection: styleConfig.horizontal ? 'row' : 'column',
-              alignItems: styleConfig.horizontal ? 'center' : 'flex-start',
+              alignItems: styleConfig.horizontal ? 'center' : 'stretch',
               gap: `${styleConfig.candidate_spacing ?? (styleConfig.horizontal ? 12 : 6)}px`,
             }}
           >
@@ -220,9 +217,10 @@ export const CandidatePreview: React.FC<CandidatePreviewProps> = ({
                 ? (currentScheme.hilited_comment_text_color || currentScheme.candidate_text_color)
                 : (currentScheme.comment_text_color || currentScheme.label_color || currentScheme.candidate_text_color);
 
-              const effectiveHilitedRadius = styleConfig.hilited_corner_radius !== undefined
-                ? styleConfig.hilited_corner_radius
-                : Math.max(2, (styleConfig.corner_radius || 6) - 3);
+              const effectiveHilitedRadius =
+                styleConfig.hilited_corner_radius !== undefined
+                  ? styleConfig.hilited_corner_radius
+                  : Math.max(0, cornerRadius - 2);
 
               return (
                 <div
@@ -231,12 +229,13 @@ export const CandidatePreview: React.FC<CandidatePreviewProps> = ({
                     display: 'flex',
                     alignItems: 'center',
                     gap: '6px',
-                    padding: isHilited ? '5px 10px' : '5px 8px',
+                    padding: '7px 12px',
                     borderRadius: `${effectiveHilitedRadius}px`,
                     backgroundColor: candBack,
                     color: candText,
                     cursor: 'pointer',
-                    fontSize: `${styleConfig.font_point || 14}px`,
+                    fontSize: `${effectiveFontPoint}pt`,
+                    lineHeight: 1.3,
                     whiteSpace: 'nowrap',
                   }}
                 >
@@ -255,21 +254,21 @@ export const CandidatePreview: React.FC<CandidatePreviewProps> = ({
                     />
                   )}
 
-                  {/* 序号 */}
+                  {/* 序号（对齐小狼毫默认 label_format: "%s"，不额外追加英文句点） */}
                   <span
                     style={{
                       fontFamily: styleConfig.label_font_face || styleConfig.font_face || 'inherit',
-                      fontSize: `${styleConfig.label_font_point ?? Math.max(11, (styleConfig.font_point || 14) - 2)}px`,
+                      fontSize: `${effectiveLabelPoint}pt`,
                       color: candLabel,
                     }}
                   >
-                    {cand.num}.
+                    {cand.num}
                   </span>
 
-                  {/* 候选字 */}
+                  {/* 候选字（小狼毫原生为常规字重，不对高亮项强行加粗） */}
                   <span
                     style={{
-                      fontWeight: isHilited ? 700 : 500,
+                      fontWeight: 400,
                     }}
                   >
                     {cand.text}
@@ -280,9 +279,9 @@ export const CandidatePreview: React.FC<CandidatePreviewProps> = ({
                     <span
                       style={{
                         fontFamily: styleConfig.comment_font_face || styleConfig.font_face || 'inherit',
-                        fontSize: `${styleConfig.comment_font_point ?? Math.max(11, (styleConfig.font_point || 14) - 3)}px`,
+                        fontSize: `${effectiveCommentPoint}pt`,
                         color: candComment,
-                        marginLeft: '3px',
+                        marginLeft: '4px',
                       }}
                     >
                       {cand.comment}

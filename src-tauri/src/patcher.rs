@@ -3107,13 +3107,13 @@ pub fn load_unified_config(user_dir: &str) -> UnifiedFullConfig {
                                 "style/label_font_point" | "label_font_point" => {
                                     if let Some(u) = v.as_u64() { style.label_font_point = Some(u as u32); }
                                 }
-                                "style/corner_radius" => {
+                                "style/corner_radius" | "style/layout/corner_radius" | "corner_radius" => {
                                     if let Some(u) = v.as_u64() { style.corner_radius = u as u32; }
                                 }
-                                "style/hilited_corner_radius" | "style/layout/hilited_corner_radius" | "hilited_corner_radius" => {
+                                "style/hilited_corner_radius" | "style/layout/hilited_corner_radius" | "style/layout/round_corner" | "hilited_corner_radius" | "round_corner" => {
                                     if let Some(u) = v.as_u64() { style.hilited_corner_radius = u as u32; }
                                 }
-                                "style/border_width" => {
+                                "style/border_width" | "style/layout/border_width" | "style/layout/border" | "border_width" => {
                                     if let Some(u) = v.as_u64() { style.border_width = u as u32; }
                                 }
                                 "style/margin_x" | "style/layout/margin_x" | "margin_x" => {
@@ -3684,8 +3684,10 @@ pub fn save_unified_config(user_dir: &str, config: UnifiedFullConfig) -> Result<
     weasel_yaml.push_str(&format!("  \"style/layout/spacing\": {}\n", config.style.spacing));
     weasel_yaml.push_str(&format!("  \"style/layout/candidate_spacing\": {}\n", config.style.candidate_spacing));
     weasel_yaml.push_str(&format!("  \"style/layout/hilited_corner_radius\": {}\n", config.style.hilited_corner_radius));
+    weasel_yaml.push_str(&format!("  \"style/layout/round_corner\": {}\n", config.style.hilited_corner_radius));
     weasel_yaml.push_str(&format!("  \"style/layout/corner_radius\": {}\n", config.style.corner_radius));
     weasel_yaml.push_str(&format!("  \"style/layout/border_width\": {}\n", config.style.border_width));
+    weasel_yaml.push_str(&format!("  \"style/layout/border\": {}\n", config.style.border_width));
     weasel_yaml.push_str(&format!("  \"style/layout/shadow_radius\": {}\n", config.style.shadow_radius));
 
     // 同时补充顶层 flat 别名（兼容各种小狼毫版本）
