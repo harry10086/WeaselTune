@@ -300,20 +300,23 @@ export const RimeIceView: React.FC<RimeIceViewProps> = ({
 
   const updateToggles = (partial: Partial<RimeIceToggles>) => {
     let next = { ...toggles, ...partial };
-    // 互斥处理：候选词拼音提示 (spelling_hints) 与 中英文双向释义 (dict_comment_... / chinese_english)
-    if (partial.spelling_hints === true) {
-      next.dict_comment_chinese_to_english = false;
-      next.dict_comment_english_to_chinese = false;
-      next.chinese_english = false;
-      showNotice('已开启候选词旁拼音标注（已自动互斥关闭中英文释义）');
-    } else if (
-      partial.dict_comment_chinese_to_english === true ||
-      partial.dict_comment_english_to_chinese === true ||
-      partial.chinese_english === true
-    ) {
-      if (next.spelling_hints) {
-        next.spelling_hints = false;
-        showNotice('已开启中英文释义（已自动互斥关闭候选词旁拼音标注）');
+    // 互斥处理：雾凇/白霜的候选词拼音提示 (spelling_hints) 与中译英释义共用中文候选注释槽位；
+    // 万象拼音中 tone_hint 显示在中文候选旁、english_chinese 显示在英文候选旁，二者互不冲突，无需互斥。
+    if (!isWanxiang) {
+      if (partial.spelling_hints === true) {
+        next.dict_comment_chinese_to_english = false;
+        next.dict_comment_english_to_chinese = false;
+        next.chinese_english = false;
+        showNotice('已开启候选词旁拼音标注（已自动互斥关闭中英文释义）');
+      } else if (
+        partial.dict_comment_chinese_to_english === true ||
+        partial.dict_comment_english_to_chinese === true ||
+        partial.chinese_english === true
+      ) {
+        if (next.spelling_hints) {
+          next.spelling_hints = false;
+          showNotice('已开启中英文释义（已自动互斥关闭候选词旁拼音标注）');
+        }
       }
     }
     onTogglesChange(next);
@@ -789,6 +792,10 @@ export const RimeIceView: React.FC<RimeIceViewProps> = ({
             {isIce ? (
               <>
                 会自动在您的 Rime 用户目录生成 <code className="mono" style={{ color: '#38bdf8' }}>rime_ice.extended.dict.yaml</code>，同时导入原版雾凇主词库与您勾选的外挂词库，并通过补丁挂载到主方案。<strong style={{ color: '#34d399' }}>完全不改动原版 rime_ice.dict.yaml 文件</strong>！后续无论是更新拉取方案新版还是覆盖词库，您的自定义扩展词库都绝不冲突、绝不丢失。
+              </>
+            ) : isWanxiang ? (
+              <>
+                检测到当前为万象拼音方案：保存部署时会自动读取万象单字声调表（<code className="mono" style={{ color: '#38bdf8' }}>dicts/zi.dict.yaml</code>），将您勾选的无声调中文词条自动转换为带声调格式并生成根目录扁平词典 <code className="mono" style={{ color: '#38bdf8' }}>wx_pack_*.dict.yaml</code>，再通过万象原生 <code className="mono" style={{ color: '#38bdf8' }}>translator/packs</code> 无损挂载（注：万象中文主词典仅接收汉语拼音词条，纯英文词条由 <code className="mono" style={{ color: '#38bdf8' }}>wanxiang_english</code> 处理）。<strong style={{ color: '#34d399' }}>原版无调词库与万象主词典均保持原样不动</strong>，切换回雾凇/白霜等方案也完全兼容。
               </>
             ) : (
               <>
@@ -1806,7 +1813,9 @@ export const RimeIceView: React.FC<RimeIceViewProps> = ({
             <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '14px 16px', borderRadius: '10px', backgroundColor: 'var(--bg-tertiary)', border: toggles.chinese_english ? '1px solid #38bdf8' : '1px solid var(--border)', gap: '12px' }}>
               <div>
                 <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap', marginBottom: '3px' }}>
-                  <span style={{ fontSize: '14px', fontWeight: 700, color: 'var(--text-main)' }}>中英互译模式 (chinese_english)</span>
+                  <span style={{ fontSize: '14px', fontWeight: 700, color: 'var(--text-main)' }}>
+                    {isWanxiang ? '英译中释义 (english_chinese)' : '中英互译模式 (chinese_english)'}
+                  </span>
                   <span
                     style={{
                       fontSize: '11px',
@@ -1817,11 +1826,13 @@ export const RimeIceView: React.FC<RimeIceViewProps> = ({
                       color: toggles.chinese_english ? '#38bdf8' : 'var(--text-dim)',
                     }}
                   >
-                    {toggles.chinese_english ? '翻译开' : '翻译关'}
+                    {toggles.chinese_english ? (isWanxiang ? '英译中开' : '翻译开') : '翻译关'}
                   </span>
                 </div>
                 <div style={{ fontSize: '12px', color: 'var(--text-dim)' }}>
-                  通过 OpenCC 词典在候选词中直接展示中英文互译释义（开启时自动互斥关闭候选词旁拼音标注）
+                  {isWanxiang
+                    ? '万象拼音内置功能：输入英文单词（如 hello、apple）时，在英文候选旁显示中文释义（输入中文时不会显示英文翻译，可通过 Ctrl+E 临时切换）'
+                    : '通过 OpenCC 词典在候选词中直接展示中英文互译释义（开启时自动互斥关闭候选词旁拼音标注）'}
                 </div>
               </div>
               <label className="toggle-switch" style={{ flexShrink: 0 }}>
@@ -2059,7 +2070,7 @@ export const RimeIceView: React.FC<RimeIceViewProps> = ({
                         enable_grammar: checked,
                         grammar_model: defaultModel,
                         grammar_collocation_max_length: toggles.grammar_collocation_max_length || (isWx ? 6 : 5),
-                        grammar_collocation_min_length: toggles.grammar_collocation_min_length || (isWx ? 3 : 2),
+                        grammar_collocation_min_length: toggles.grammar_collocation_min_length || (isWx && !isWanxiang ? 3 : 2),
                       });
                     }}
                   />
@@ -2097,7 +2108,7 @@ export const RimeIceView: React.FC<RimeIceViewProps> = ({
                               updateToggles({
                                 grammar_model: val,
                                 grammar_collocation_max_length: isWx ? 6 : 5,
-                                grammar_collocation_min_length: isWx ? 3 : 2,
+                                grammar_collocation_min_length: isWx && !isWanxiang ? 3 : 2,
                               });
                             }}
                             style={{
@@ -2126,7 +2137,7 @@ export const RimeIceView: React.FC<RimeIceViewProps> = ({
                               updateToggles({
                                 grammar_model: val,
                                 grammar_collocation_max_length: isWx ? 6 : 5,
-                                grammar_collocation_min_length: isWx ? 3 : 2,
+                                grammar_collocation_min_length: isWx && !isWanxiang ? 3 : 2,
                               });
                             }}
                             placeholder="模型文件名（不含 .gram 后缀）"
@@ -2169,10 +2180,10 @@ export const RimeIceView: React.FC<RimeIceViewProps> = ({
                       <div>
                         <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '6px' }}>
                           <label style={{ fontSize: '12px', fontWeight: 600, color: 'var(--text-main)' }}>
-                            搭配最小长度 <span style={{ fontSize: '11px', color: '#10b981', fontWeight: 500 }}>(推荐 {isWanxiangModel ? '3' : '2'} 词)</span>
+                            搭配最小长度 <span style={{ fontSize: '11px', color: '#10b981', fontWeight: 500 }}>(推荐 {isWanxiangModel && !isWanxiang ? '3' : '2'} 词)</span>
                           </label>
                           <span style={{ fontSize: '12px', fontWeight: 700, color: '#0284c7' }}>
-                            {toggles.grammar_collocation_min_length ?? (isWanxiangModel ? 3 : 2)} 词
+                            {toggles.grammar_collocation_min_length ?? (isWanxiangModel && !isWanxiang ? 3 : 2)} 词
                           </span>
                         </div>
                         <input
@@ -2180,10 +2191,10 @@ export const RimeIceView: React.FC<RimeIceViewProps> = ({
                           min="1"
                           max="4"
                           step="1"
-                          value={toggles.grammar_collocation_min_length ?? (isWanxiangModel ? 3 : 2)}
+                          value={toggles.grammar_collocation_min_length ?? (isWanxiangModel && !isWanxiang ? 3 : 2)}
                           onChange={(e) => updateToggles({ grammar_collocation_min_length: parseInt(e.target.value, 10) })}
                           style={{ width: '100%', cursor: 'pointer' }}
-                          title="万象官方推荐 3 词（三元模型搭配触发），避免二元高频词提前截断破坏整句语境"
+                          title={isWanxiang ? "万象拼音官方默认推荐 2 词（覆盖二字词与长句上下文预测）" : "雾凇/白霜搭配万象模型推荐 3 词，Qwen 模型推荐 2 词"}
                         />
                       </div>
                     </div>

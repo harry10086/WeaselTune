@@ -5,6 +5,7 @@ pub mod patcher;
 pub mod phrases;
 pub mod sync;
 pub mod schema_store;
+pub mod updater;
 
 use detector::{inspect_environment, EnvironmentStatus};
 use deployer::{trigger_deploy, DeployResult};
@@ -459,6 +460,15 @@ async fn uninstall_schema_store_item(
     schema_store::uninstall_schema(&actual_dir, &item_id, auto_deploy).await
 }
 
+#[tauri::command]
+async fn download_and_apply_app_update(
+    app: tauri::AppHandle,
+    version_tag: String,
+    mirror_prefix: Option<String>,
+) -> Result<updater::AppUpdateResult, String> {
+    updater::download_and_apply_update(&app, &version_tag, mirror_prefix.as_deref()).await
+}
+
 use tauri::Manager;
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
@@ -511,6 +521,7 @@ pub fn run() {
             check_schema_store_updates,
             install_or_update_schema,
             uninstall_schema_store_item,
+            download_and_apply_app_update,
         ])
         .run(tauri::generate_context!())
         .expect("error while running WeaselTune");
@@ -1286,5 +1297,150 @@ reduce_english_filter:
         assert!(temp_dir.join("custom_phrase.txt").exists(), "用户 custom_phrase.txt 绝不可被卸载删除");
 
         let _ = std::fs::remove_dir_all(&temp_dir);
+    }
+
+    #[test]
+    fn test_wanxiang_custom_dict_tone_conversion_and_packs() {
+        let temp_dir = std::env::temp_dir().join("weaseltune_test_wx_tone_conv");
+        let _ = std::fs::remove_dir_all(&temp_dir);
+        std::fs::create_dir_all(temp_dir.join("dicts")).unwrap();
+        std::fs::create_dir_all(temp_dir.join("custom_dicts")).unwrap();
+        let u_str = temp_dir.to_str().unwrap();
+
+        // 1. 构造精简万象单字表（包含多音字与 Pro 辅助码 `;xx`）
+        let zi_dict = "\
+---
+name: zi
+version: \"1.0\"
+sort: by_weight
+...
+不\tbù;iy\t90000
+约\tyuē;ss\t50000
+而\tér;er\t80000
+同\ttóng;tk\t70000
+银\tyín;jn\t60000
+行\txíng;cr\t85000
+行\tháng;cr\t45000
+走\tzǒu;tu\t60000
+绿\tlǜ;ss\t40000
+色\tsè;db\t50000
+略\tlüè;tn\t35000
+过\tguò;cz\t75000
+模\tmó;mu\t42000
+型\txíng;kj\t41000
+";
+        std::fs::write(temp_dir.join("dicts/zi.dict.yaml"), zi_dict).unwrap();
+        std::fs::write(
+            temp_dir.join("wanxiang.schema.yaml"),
+            "schema:\n  schema_id: wanxiang\n  name: 万象拼音\n",
+        )
+        .unwrap();
+
+        // 同时写入万象自带的 custom_phrase.dict.yaml，确认不会被误扫为外挂词库
+        std::fs::write(
+            temp_dir.join("custom_phrase.dict.yaml"),
+            "---\nname: custom_phrase\n...\n吧\tb\t5\n",
+        )
+        .unwrap();
+
+        // 2. 构造无声调自定义词库（含成语、多音字、ü/lue、中英混排/纯英文过滤、已带调、无拼音列）
+        let raw_custom = "\
+---
+name: idiom
+version: \"1.0\"
+sort: by_weight
+...
+不约而同\tbu yue er tong\t978
+银行\tyin hang\t500
+行走\txing zou\t500
+绿色\tlv se\t300
+略过\tlue guo\t200
+DeepSeek\tdeepseek\t98
+GPT模型\tgpt mo xing\t100
+阿爸\tā bà\t716
+不约
+";
+        let src_dict = temp_dir.join("custom_dicts/idiom.dict.yaml");
+        std::fs::write(&src_dict, raw_custom).unwrap();
+
+        // 验证辅助函数
+        assert_eq!(patcher::strip_pinyin_tones("lüè"), "lve");
+        assert_eq!(patcher::strip_pinyin_tones("bù"), "bu");
+        assert!(patcher::has_pinyin_tone_mark("bù yuē"));
+        assert!(!patcher::has_pinyin_tone_mark("bu yue"));
+
+        // 3. 保存统一配置并启用该外挂词库（custom_phrase.dict.yaml 必须被排除）
+        let mut cfg = patcher::load_unified_config(u_str);
+        assert_eq!(cfg.custom_dicts.len(), 1, "custom_phrase.dict.yaml 不应被误扫为外挂词库");
+        assert!(!cfg.custom_dicts[0].enabled);
+        cfg.custom_dicts[0].enabled = true;
+        patcher::save_unified_config(u_str, cfg).unwrap();
+
+        // 4. 校验根目录扁平生成的万象带调词库内容
+        let wx_dict_path = temp_dir.join("wx_pack_idiom.dict.yaml");
+        assert!(wx_dict_path.exists(), "应在根目录生成扁平词典 wx_pack_idiom.dict.yaml");
+        let converted = std::fs::read_to_string(&wx_dict_path).unwrap();
+        assert!(converted.contains("name: wx_pack_idiom"));
+        assert!(converted.contains("不约而同\tbù yuē ér tóng\t978"));
+        assert!(converted.contains("银行\tyín háng\t500"));
+        assert!(converted.contains("行走\txíng zǒu\t500"));
+        assert!(converted.contains("绿色\tlǜ sè\t300"));
+        assert!(converted.contains("略过\tlüè guò\t200"));
+        assert!(!converted.contains("DeepSeek\tdeepseek"), "纯英文非拼音词条应被过滤避免 Rime 报错");
+        assert!(!converted.contains("GPT模型\tgpt"), "含非法拼音音节 gpt 的词条应被过滤");
+        assert!(converted.contains("阿爸\tā bà\t716"));
+        assert!(converted.contains("不约\tbù yuē"));
+
+        // 原版无调词库必须保持原样
+        assert_eq!(std::fs::read_to_string(&src_dict).unwrap(), raw_custom);
+
+        // 5. 校验 wanxiang.custom.yaml 中的 translator/packs 挂载与注释保留
+        let wx_custom = std::fs::read_to_string(temp_dir.join("wanxiang.custom.yaml")).unwrap();
+        assert!(wx_custom.contains("\"translator/packs\":"));
+        assert!(wx_custom.contains("- wx_pack_idiom"));
+        assert!(wx_custom.contains("\"translator/spelling_hints\": 30"), "万象必须保持 spelling_hints=30 供 Lua 注释接管");
+        assert!(wx_custom.contains("\"translator/always_show_comments\": true"), "万象必须保持 always_show_comments=true");
+
+        // 6. 校验重新扫描能够从 wanxiang.custom.yaml 正确读回 enabled=true，且不会重复列出 wx_pack_*.dict.yaml
+        let rescanned = patcher::scan_custom_dicts(u_str);
+        assert_eq!(rescanned.len(), 1);
+        assert!(rescanned[0].enabled);
+
+        // 7. 取消勾选后重新保存，应清空 translator/packs 并读回 enabled=false
+        let mut cfg2 = patcher::load_unified_config(u_str);
+        cfg2.custom_dicts[0].enabled = false;
+        patcher::save_unified_config(u_str, cfg2).unwrap();
+        let wx_custom2 = std::fs::read_to_string(temp_dir.join("wanxiang.custom.yaml")).unwrap();
+        assert!(wx_custom2.contains("\"translator/packs\": []"));
+        let rescanned2 = patcher::scan_custom_dicts(u_str);
+        assert!(!rescanned2[0].enabled);
+
+        // 8. 删除自定义词库时同步清理根目录 wx_pack_ 缓存
+        patcher::delete_custom_dict_file(u_str, "idiom.dict.yaml").unwrap();
+        assert!(!src_dict.exists());
+        assert!(!wx_dict_path.exists());
+
+        let _ = std::fs::remove_dir_all(&temp_dir);
+    }
+
+    #[test]
+    fn test_app_self_updater_helpers() {
+        let sha_txt = "\u{feff}ABCDEF0123456789ABCDEF0123456789ABCDEF0123456789ABCDEF0123456789  WeaselTune.exe\r\n\
+                       1111111111111111111111111111111111111111111111111111111111111111  WeaselTune-windows-x64-portable.zip\r\n";
+        assert_eq!(
+            updater::parse_sha256_for_file(sha_txt, "WeaselTune.exe"),
+            Some("abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789".to_string())
+        );
+        assert_eq!(updater::parse_sha256_for_file(sha_txt, "not_exist.exe"), None);
+
+        let script = updater::build_windows_self_replace_script(
+            4242,
+            std::path::Path::new("C:\\Tools\\WeaselTune.exe"),
+            std::path::Path::new("C:\\Tools\\WeaselTune.exe.new"),
+            std::path::Path::new("C:\\Tools\\WeaselTune.exe.old"),
+        );
+        assert!(script.contains("set \"PID=4242\""));
+        assert!(script.contains("move /Y \"%NEW%\" \"%CUR%\""));
+        assert!(script.contains("start \"\" \"%CUR%\""));
     }
 }

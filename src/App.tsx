@@ -1,5 +1,6 @@
 import { useState, useEffect } from 'react';
 import { invoke } from '@tauri-apps/api/core';
+import { listen } from '@tauri-apps/api/event';
 import packageJson from '../package.json';
 import {
   EnvironmentStatus,
@@ -76,6 +77,51 @@ export function App() {
     errorMessage?: string;
   }>({ status: 'idle' });
   const [updateBannerDismissed, setUpdateBannerDismissed] = useState(false);
+  const [selfUpdating, setSelfUpdating] = useState(false);
+  const [selfUpdateProgress, setSelfUpdateProgress] = useState<{
+    phase: string;
+    percent: number;
+    message: string;
+  } | null>(null);
+  const [selfUpdateError, setSelfUpdateError] = useState<string | null>(null);
+
+  useEffect(() => {
+    let unlisten: (() => void) | null = null;
+    listen<{ phase: string; percent: number; message: string }>('app-update-progress', (event) => {
+      setSelfUpdateProgress({
+        phase: event.payload.phase,
+        percent: event.payload.percent,
+        message: event.payload.message,
+      });
+    })
+      .then((fn) => {
+        unlisten = fn;
+      })
+      .catch(() => {});
+    return () => {
+      if (unlisten) unlisten();
+    };
+  }, []);
+
+  const handleSelfUpdate = async (mirrorPrefix?: string) => {
+    if (selfUpdating || !updateInfo.latestVersion) return;
+    setSelfUpdating(true);
+    setSelfUpdateError(null);
+    setSelfUpdateProgress({
+      phase: 'downloading',
+      percent: 0,
+      message: `正在准备下载 ${updateInfo.latestVersion}...`,
+    });
+    try {
+      await invoke('download_and_apply_app_update', {
+        versionTag: updateInfo.latestVersion,
+        mirrorPrefix: mirrorPrefix || null,
+      });
+    } catch (err: any) {
+      setSelfUpdating(false);
+      setSelfUpdateError(typeof err === 'string' ? err : err?.message || '自动更新失败');
+    }
+  };
 
   const openExternalUrl = async (url: string) => {
     try {
@@ -766,9 +812,32 @@ export function App() {
                 <div style={{ color: '#38bdf8', fontWeight: 700, fontSize: '12px', display: 'flex', alignItems: 'center', gap: '4px' }}>
                   <span>🎉 发现新版本 {updateInfo.latestVersion}</span>
                 </div>
+                {selfUpdating && selfUpdateProgress && (
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: '4px', marginTop: '2px' }}>
+                    <div style={{ fontSize: '11px', color: 'var(--text-muted)', lineHeight: 1.4 }}>
+                      {selfUpdateProgress.message}
+                    </div>
+                    <div style={{ width: '100%', height: '5px', borderRadius: '999px', backgroundColor: 'rgba(148, 163, 184, 0.25)', overflow: 'hidden' }}>
+                      <div
+                        style={{
+                          width: `${Math.max(4, Math.min(100, selfUpdateProgress.percent))}%`,
+                          height: '100%',
+                          backgroundColor: '#0ea5e9',
+                          transition: 'width 0.2s ease',
+                        }}
+                      />
+                    </div>
+                  </div>
+                )}
+                {selfUpdateError && (
+                  <div style={{ fontSize: '11px', color: '#f87171', lineHeight: 1.4, marginTop: '2px' }}>
+                    {selfUpdateError}
+                  </div>
+                )}
                 <button
                   type="button"
-                  onClick={() => openExternalUrl(updateInfo.releaseUrl || 'https://github.com/harry10086/WeaselTune/releases')}
+                  disabled={selfUpdating}
+                  onClick={() => handleSelfUpdate()}
                   style={{
                     display: 'inline-flex',
                     alignItems: 'center',
@@ -776,18 +845,59 @@ export function App() {
                     fontSize: '11px',
                     fontWeight: 600,
                     color: '#ffffff',
-                    backgroundColor: '#0284c7',
-                    padding: '4px 8px',
+                    backgroundColor: selfUpdating ? '#64748b' : '#0284c7',
+                    padding: '5px 8px',
                     borderRadius: '4px',
                     border: 'none',
-                    cursor: 'pointer',
+                    cursor: selfUpdating ? 'not-allowed' : 'pointer',
                     marginTop: '2px',
                     justifyContent: 'center',
                   }}
                 >
-                  前往 GitHub Releases 下载
-                  <ExternalLink size={11} />
+                  <Download size={11} />
+                  {selfUpdating ? '正在自动更新...' : '一键自动更新'}
                 </button>
+                <div style={{ display: 'flex', gap: '6px', marginTop: '2px' }}>
+                  {selfUpdateError && !selfUpdating && (
+                    <button
+                      type="button"
+                      onClick={() => handleSelfUpdate('https://ghfast.top')}
+                      style={{
+                        flex: 1,
+                        fontSize: '11px',
+                        color: '#38bdf8',
+                        backgroundColor: 'transparent',
+                        border: '1px solid rgba(56, 189, 248, 0.4)',
+                        borderRadius: '4px',
+                        padding: '3px 6px',
+                        cursor: 'pointer',
+                      }}
+                    >
+                      镜像重试
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => openExternalUrl(updateInfo.releaseUrl || 'https://github.com/harry10086/WeaselTune/releases')}
+                    style={{
+                      flex: 1,
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                      gap: '3px',
+                      fontSize: '11px',
+                      color: 'var(--text-muted)',
+                      backgroundColor: 'transparent',
+                      border: '1px solid var(--border)',
+                      borderRadius: '4px',
+                      padding: '3px 6px',
+                      cursor: 'pointer',
+                    }}
+                  >
+                    发布页
+                    <ExternalLink size={10} />
+                  </button>
+                </div>
               </div>
             )}
 
@@ -938,18 +1048,77 @@ export function App() {
                 gap: '12px',
               }}
             >
-              <div style={{ display: 'flex', alignItems: 'center', gap: '10px', fontSize: '13px', color: 'var(--text-main)' }}>
-                <span style={{ fontWeight: 700, color: 'var(--accent)' }}>
-                  🎉 发现 WeaselTune 新版本 {updateInfo.latestVersion}
-                </span>
-                <span style={{ color: 'var(--text-muted)', fontSize: '12px' }}>
-                  当前版本 v{packageJson.version}，建议前往 Releases 查看更新日志并下载新版。
-                </span>
+              <div style={{ display: 'flex', flexDirection: 'column', gap: '6px', flex: 1, minWidth: '260px' }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: '10px', fontSize: '13px', color: 'var(--text-main)', flexWrap: 'wrap' }}>
+                  <span style={{ fontWeight: 700, color: 'var(--accent)' }}>
+                    🎉 发现 WeaselTune 新版本 {updateInfo.latestVersion}
+                  </span>
+                  <span style={{ color: 'var(--text-muted)', fontSize: '12px' }}>
+                    当前版本 v{packageJson.version}，支持软件内一键下载、SHA-256 校验并自动替换重启。
+                  </span>
+                </div>
+                {selfUpdating && selfUpdateProgress && (
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: '5px' }}>
+                    <div style={{ fontSize: '12px', color: 'var(--accent)', fontWeight: 600 }}>
+                      {selfUpdateProgress.message}
+                    </div>
+                    <div style={{ width: '100%', maxWidth: '420px', height: '6px', borderRadius: '999px', backgroundColor: 'rgba(148, 163, 184, 0.25)', overflow: 'hidden' }}>
+                      <div
+                        style={{
+                          width: `${Math.max(4, Math.min(100, selfUpdateProgress.percent))}%`,
+                          height: '100%',
+                          backgroundColor: 'var(--accent)',
+                          transition: 'width 0.2s ease',
+                        }}
+                      />
+                    </div>
+                  </div>
+                )}
+                {selfUpdateError && (
+                  <div style={{ fontSize: '12px', color: '#f87171' }}>
+                    ⚠️ {selfUpdateError}
+                  </div>
+                )}
               </div>
-              <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
                 <button
                   type="button"
                   className="btn-primary"
+                  disabled={selfUpdating}
+                  onClick={() => handleSelfUpdate()}
+                  style={{
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    gap: '5px',
+                    padding: '6px 12px',
+                    borderRadius: '7px',
+                    fontSize: '12px',
+                    cursor: selfUpdating ? 'not-allowed' : 'pointer',
+                    opacity: selfUpdating ? 0.7 : 1,
+                  }}
+                >
+                  <Download size={12} />
+                  {selfUpdating ? '正在更新...' : '一键自动更新'}
+                </button>
+                {selfUpdateError && !selfUpdating && (
+                  <button
+                    type="button"
+                    onClick={() => handleSelfUpdate('https://ghfast.top')}
+                    style={{
+                      padding: '6px 10px',
+                      borderRadius: '7px',
+                      fontSize: '12px',
+                      border: '1px solid var(--border-accent)',
+                      backgroundColor: 'transparent',
+                      color: 'var(--accent)',
+                      cursor: 'pointer',
+                    }}
+                  >
+                    国内镜像重试
+                  </button>
+                )}
+                <button
+                  type="button"
                   onClick={() =>
                     openExternalUrl(
                       updateInfo.releaseUrl || 'https://github.com/harry10086/WeaselTune/releases'
@@ -958,15 +1127,18 @@ export function App() {
                   style={{
                     display: 'inline-flex',
                     alignItems: 'center',
-                    gap: '5px',
-                    padding: '6px 12px',
+                    gap: '4px',
+                    padding: '6px 10px',
                     borderRadius: '7px',
                     fontSize: '12px',
+                    border: '1px solid var(--border)',
+                    backgroundColor: 'transparent',
+                    color: 'var(--text-muted)',
                     cursor: 'pointer',
                   }}
                 >
-                  前往下载
-                  <ExternalLink size={12} />
+                  更新日志
+                  <ExternalLink size={11} />
                 </button>
                 <button
                   type="button"

@@ -1924,6 +1924,440 @@ pub fn scan_installed_dicts(user_dir: &str) -> Vec<DictFileInfo> {
     dicts
 }
 
+/// 将带声调的拼音音节剥离为无声调小写 ASCII（ü/ǖǘǚǜ/u: 统一映射为 v）
+pub fn strip_pinyin_tones(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    for c in s.chars() {
+        match c {
+            'ā' | 'á' | 'ǎ' | 'à' | 'Ā' | 'Á' | 'Ǎ' | 'À' => out.push('a'),
+            'ē' | 'é' | 'ě' | 'è' | 'Ē' | 'É' | 'Ě' | 'È' | 'ê' => out.push('e'),
+            'ī' | 'í' | 'ǐ' | 'ì' | 'Ī' | 'Í' | 'Ǐ' | 'Ì' => out.push('i'),
+            'ō' | 'ó' | 'ǒ' | 'ò' | 'Ō' | 'Ó' | 'Ǒ' | 'Ò' => out.push('o'),
+            'ū' | 'ú' | 'ǔ' | 'ù' | 'Ū' | 'Ú' | 'Ǔ' | 'Ù' => out.push('u'),
+            'ǖ' | 'ǘ' | 'ǚ' | 'ǜ' | 'ü' | 'Ǖ' | 'Ǘ' | 'Ǚ' | 'Ǜ' | 'Ü' => out.push('v'),
+            'ń' | 'ň' | 'ǹ' | 'Ń' | 'Ň' | 'Ǹ' => out.push('n'),
+            'ḿ' | 'Ḿ' => out.push('m'),
+            other => {
+                for lc in other.to_lowercase() {
+                    out.push(lc);
+                }
+            }
+        }
+    }
+    if out.contains("u:") {
+        out.replace("u:", "v")
+    } else {
+        out
+    }
+}
+
+/// 判断拼音字符串是否已包含声调符号
+pub fn has_pinyin_tone_mark(s: &str) -> bool {
+    s.chars().any(|c| {
+        matches!(
+            c,
+            'ā' | 'á' | 'ǎ' | 'à'
+                | 'ē' | 'é' | 'ě' | 'è'
+                | 'ī' | 'í' | 'ǐ' | 'ì'
+                | 'ō' | 'ó' | 'ǒ' | 'ò'
+                | 'ū' | 'ú' | 'ǔ' | 'ù'
+                | 'ǖ' | 'ǘ' | 'ǚ' | 'ǜ'
+                | 'ń' | 'ň' | 'ǹ' | 'ḿ'
+        )
+    })
+}
+
+/// 万象拼音单字带调索引（源自 dicts/zi.dict.yaml）
+pub struct WanxiangToneIndex {
+    /// (汉字, 无调拼音) -> (最高频带调拼音, 词频权重)
+    by_char_syllable: std::collections::HashMap<(char, String), (String, u64)>,
+    /// 汉字 -> (最高频带调拼音, 词频权重)，用于无拼音列词条兜底
+    by_char_best: std::collections::HashMap<char, (String, u64)>,
+}
+
+impl WanxiangToneIndex {
+    pub fn load_from_path(path: &Path) -> Result<Self, String> {
+        use std::io::{BufRead, BufReader};
+
+        let file = fs::File::open(path)
+            .map_err(|e| format!("无法打开万象单字声调表 {}: {}", path.display(), e))?;
+        let reader = BufReader::new(file);
+
+        let mut by_char_syllable: std::collections::HashMap<(char, String), (String, u64)> =
+            std::collections::HashMap::with_capacity(65536);
+        let mut by_char_best: std::collections::HashMap<char, (String, u64)> =
+            std::collections::HashMap::with_capacity(32768);
+
+        let mut in_body = false;
+        let mut saw_yaml_header = false;
+
+        for line_res in reader.lines() {
+            let line = match line_res {
+                Ok(l) => l,
+                Err(_) => continue,
+            };
+            let trimmed = line.trim();
+            if trimmed.is_empty() || trimmed.starts_with('#') {
+                continue;
+            }
+            if !in_body {
+                if trimmed == "---" {
+                    saw_yaml_header = true;
+                    continue;
+                }
+                if trimmed == "..." {
+                    in_body = true;
+                    continue;
+                }
+                if saw_yaml_header {
+                    continue;
+                }
+                // 若文件无 YAML 头，直接包含 tab 则进入正文
+                if trimmed.contains('\t') {
+                    in_body = true;
+                } else {
+                    saw_yaml_header = true;
+                    continue;
+                }
+            }
+
+            let mut cols = trimmed.split('\t');
+            let word = match cols.next() {
+                Some(w) => w.trim(),
+                None => continue,
+            };
+            let raw_code = match cols.next() {
+                Some(c) => c.trim(),
+                None => continue,
+            };
+            if word.is_empty() || raw_code.is_empty() {
+                continue;
+            }
+
+            // 仅索引单字条目
+            let mut chars = word.chars();
+            let ch = match (chars.next(), chars.next()) {
+                (Some(c), None) => c,
+                _ => continue,
+            };
+
+            // 兼容万象 Pro：剥离辅助码 `;xxx` 仅保留纯带调拼音
+            let toned = raw_code.split(';').next().unwrap_or(raw_code).trim();
+            if toned.is_empty() || toned.contains(char::is_whitespace) {
+                continue;
+            }
+
+            let weight = cols
+                .next()
+                .and_then(|w| w.trim().parse::<u64>().ok())
+                .unwrap_or(0);
+
+            let norm = strip_pinyin_tones(toned);
+            if norm.is_empty() {
+                continue;
+            }
+
+            let key = (ch, norm);
+            match by_char_syllable.get_mut(&key) {
+                Some(entry) => {
+                    if weight > entry.1 {
+                        entry.0 = toned.to_string();
+                        entry.1 = weight;
+                    }
+                }
+                None => {
+                    by_char_syllable.insert(key, (toned.to_string(), weight));
+                }
+            }
+
+            match by_char_best.get_mut(&ch) {
+                Some(entry) => {
+                    if weight > entry.1 {
+                        entry.0 = toned.to_string();
+                        entry.1 = weight;
+                    }
+                }
+                None => {
+                    by_char_best.insert(ch, (toned.to_string(), weight));
+                }
+            }
+        }
+
+        if by_char_syllable.is_empty() {
+            return Err(format!("万象单字声调表 {} 未解析到有效条目", path.display()));
+        }
+
+        Ok(Self {
+            by_char_syllable,
+            by_char_best,
+        })
+    }
+
+    pub fn load_from_user_dir(user_dir: &str) -> Option<Self> {
+        let u_path = Path::new(user_dir);
+        let candidates = [
+            u_path.join("dicts").join("zi.dict.yaml"),
+            u_path.join("zi.dict.yaml"),
+        ];
+        for cand in &candidates {
+            if cand.exists() {
+                if let Ok(idx) = Self::load_from_path(cand) {
+                    return Some(idx);
+                }
+            }
+        }
+        None
+    }
+
+    pub fn lookup(&self, ch: char, toneless_syl: &str) -> Option<&str> {
+        let norm = strip_pinyin_tones(toneless_syl);
+        if let Some((toned, _)) = self.by_char_syllable.get(&(ch, norm.clone())) {
+            return Some(toned.as_str());
+        }
+        // 兼容部分无调词库将 lüe/nüe 写作 lue/nue 或 lve/nve 的写法
+        let alt = match norm.as_str() {
+            "lue" => Some("lve"),
+            "nue" => Some("nve"),
+            "lve" => Some("lue"),
+            "nve" => Some("nue"),
+            _ => None,
+        };
+        if let Some(alt_norm) = alt {
+            if let Some((toned, _)) = self.by_char_syllable.get(&(ch, alt_norm.to_string())) {
+                return Some(toned.as_str());
+            }
+        }
+        None
+    }
+
+    pub fn lookup_best(&self, ch: char) -> Option<&str> {
+        self.by_char_best.get(&ch).map(|(s, _)| s.as_str())
+    }
+
+    /// 检查音节是否为有效的无调拼音（如轻声 a/de/le/ma 等在 zi.dict.yaml 中存在的音节）
+    pub fn is_valid_toneless_pinyin(&self, syl: &str) -> bool {
+        let norm = strip_pinyin_tones(syl);
+        self.by_char_syllable.keys().any(|(_, s)| s == &norm)
+    }
+}
+
+/// 将词条拆分为用于与音节对齐的 token：连续 ASCII 字母/数字归为一个 token，其余每个字符独立一个 token
+fn split_word_alignment_tokens(word: &str) -> Vec<String> {
+    let mut tokens = Vec::new();
+    let mut ascii_buf = String::new();
+    for ch in word.chars() {
+        if ch.is_ascii_alphanumeric() {
+            ascii_buf.push(ch);
+        } else {
+            if !ascii_buf.is_empty() {
+                tokens.push(std::mem::take(&mut ascii_buf));
+            }
+            if !ch.is_whitespace() {
+                tokens.push(ch.to_string());
+            }
+        }
+    }
+    if !ascii_buf.is_empty() {
+        tokens.push(ascii_buf);
+    }
+    tokens
+}
+
+/// 将单个无声调词库流式转换为万象拼音带声调词库（支持基于 mtime 的增量缓存）
+/// 返回 Ok(true) 表示执行了转换，Ok(false) 表示命中缓存无需重复转换
+pub fn convert_dict_for_wanxiang(
+    src_path: &Path,
+    dest_path: &Path,
+    pack_name: &str,
+    tone_index: &WanxiangToneIndex,
+) -> Result<bool, String> {
+    use std::io::{BufRead, BufReader, BufWriter, Write};
+
+    // 增量缓存检查：目标文件已存在、非空且修改时间不早于源文件
+    if dest_path.exists() {
+        if let (Ok(src_meta), Ok(dest_meta)) = (fs::metadata(src_path), fs::metadata(dest_path)) {
+            if dest_meta.len() > 0 {
+                if let (Ok(src_mtime), Ok(dest_mtime)) = (src_meta.modified(), dest_meta.modified()) {
+                    if dest_mtime >= src_mtime {
+                        return Ok(false);
+                    }
+                }
+            }
+        }
+    }
+
+    if let Some(parent) = dest_path.parent() {
+        fs::create_dir_all(parent)
+            .map_err(|e| format!("创建万象转换词库目录失败: {}", e))?;
+    }
+
+    let src_file = fs::File::open(src_path)
+        .map_err(|e| format!("打开源词库 {} 失败: {}", src_path.display(), e))?;
+    let reader = BufReader::new(src_file);
+
+    let tmp_path = dest_path.with_extension("yaml.tmp");
+    let tmp_file = fs::File::create(&tmp_path)
+        .map_err(|e| format!("创建万象转换临时文件 {} 失败: {}", tmp_path.display(), e))?;
+    let mut writer = BufWriter::new(tmp_file);
+
+    // 写入标准万象词典头
+    writeln!(
+        writer,
+        "# Rime dictionary (auto-converted with tones for Wanxiang by WeaselTune)"
+    )
+    .and_then(|_| writeln!(writer, "# encoding: utf-8"))
+    .and_then(|_| writeln!(writer, "---"))
+    .and_then(|_| writeln!(writer, "name: {}", pack_name))
+    .and_then(|_| writeln!(writer, "version: \"1.0\""))
+    .and_then(|_| writeln!(writer, "sort: by_weight"))
+    .and_then(|_| writeln!(writer, "..."))
+    .map_err(|e| format!("写入万象词典头失败: {}", e))?;
+
+    let mut in_body = false;
+    let mut saw_header = false;
+
+    for line_res in reader.lines() {
+        let line = match line_res {
+            Ok(l) => l,
+            Err(_) => continue,
+        };
+        let trimmed = line.trim();
+        if !in_body {
+            if trimmed.is_empty() || trimmed.starts_with('#') {
+                continue;
+            }
+            if trimmed == "---" {
+                saw_header = true;
+                continue;
+            }
+            if trimmed == "..." {
+                in_body = true;
+                continue;
+            }
+            if saw_header {
+                continue;
+            }
+            // 无 YAML 头部，直接进入数据行
+            if trimmed.contains('\t') {
+                in_body = true;
+            } else {
+                saw_header = true;
+                continue;
+            }
+        }
+
+        if trimmed.is_empty() || trimmed.starts_with('#') {
+            continue;
+        }
+
+        let cols: Vec<&str> = line.split('\t').collect();
+        let word = cols[0].trim();
+        if word.is_empty() {
+            continue;
+        }
+
+        let converted_code: String = if cols.len() >= 2 && !cols[1].trim().is_empty() {
+            let raw_code = cols[1].trim();
+            if has_pinyin_tone_mark(raw_code) {
+                raw_code.to_string()
+            } else {
+                let raw_syls: Vec<&str> = raw_code.split_whitespace().collect();
+                let word_chars: Vec<char> = word.chars().collect();
+                if word_chars.len() == raw_syls.len() {
+                    let mut out_syls = Vec::with_capacity(raw_syls.len());
+                    for (ch, syl) in word_chars.iter().zip(raw_syls.iter()) {
+                        if let Some(toned) = tone_index.lookup(*ch, syl) {
+                            out_syls.push(toned.to_string());
+                        } else {
+                            out_syls.push((*syl).to_string());
+                        }
+                    }
+                    out_syls.join(" ")
+                } else {
+                    // 尝试中英混排对齐（如 GPT模型 <-> gpt mo xing）
+                    let tokens = split_word_alignment_tokens(word);
+                    if tokens.len() == raw_syls.len() {
+                        let mut out_syls = Vec::with_capacity(raw_syls.len());
+                        for (tok, syl) in tokens.iter().zip(raw_syls.iter()) {
+                            let mut tchars = tok.chars();
+                            if let (Some(ch), None) = (tchars.next(), tchars.next()) {
+                                if !ch.is_ascii_alphanumeric() {
+                                    if let Some(toned) = tone_index.lookup(ch, syl) {
+                                        out_syls.push(toned.to_string());
+                                        continue;
+                                    }
+                                }
+                            }
+                            out_syls.push((*syl).to_string());
+                        }
+                        out_syls.join(" ")
+                    } else {
+                        raw_code.to_string()
+                    }
+                }
+            }
+        } else {
+            // 无拼音列：按单字最高频读音自动补全带调拼音
+            let tokens = split_word_alignment_tokens(word);
+            let mut out_syls = Vec::with_capacity(tokens.len());
+            let mut all_resolved = !tokens.is_empty();
+            for tok in &tokens {
+                if tok.chars().all(|c| c.is_ascii_alphanumeric()) {
+                    out_syls.push(tok.to_ascii_lowercase());
+                } else {
+                    let mut tchars = tok.chars();
+                    if let (Some(ch), None) = (tchars.next(), tchars.next()) {
+                        if let Some(toned) = tone_index.lookup_best(ch) {
+                            out_syls.push(toned.to_string());
+                        } else {
+                            all_resolved = false;
+                            break;
+                        }
+                    } else {
+                        all_resolved = false;
+                        break;
+                    }
+                }
+            }
+            if all_resolved {
+                out_syls.join(" ")
+            } else {
+                String::new()
+            }
+        };
+
+        if converted_code.is_empty() {
+            continue;
+        }
+        // 万象中文 script_translator 的 prism 只接受合法汉语拼音音节；
+        // 若某个词条的任一音节完全不含声调且无法在 zi.dict.yaml 中匹配（如纯英文 openai/deepseek 或中英混排 gpu/sql），
+        // 写入 packs 会被 librime entry_collector 丢弃并产生 ERROR 日志，这里直接过滤跳过。
+        let has_unmapped_non_pinyin = converted_code.split_whitespace().any(|syl| {
+            !has_pinyin_tone_mark(syl) && !tone_index.is_valid_toneless_pinyin(syl)
+        });
+        if has_unmapped_non_pinyin {
+            continue;
+        }
+
+        if cols.len() >= 3 {
+            let rest = cols[2..].join("\t");
+            let _ = writeln!(writer, "{}\t{}\t{}", word, converted_code, rest);
+        } else {
+            let _ = writeln!(writer, "{}\t{}", word, converted_code);
+        }
+    }
+
+    writer
+        .flush()
+        .map_err(|e| format!("刷新万象转换词库缓冲失败: {}", e))?;
+    drop(writer);
+
+    fs::rename(&tmp_path, dest_path)
+        .map_err(|e| format!("保存万象转换词库 {} 失败: {}", dest_path.display(), e))?;
+
+    Ok(true)
+}
+
 pub fn scan_custom_dicts(user_dir: &str) -> Vec<CustomDictItem> {
     let mut list = Vec::new();
     let u_path = Path::new(user_dir);
@@ -1941,6 +2375,35 @@ pub fn scan_custom_dicts(user_dir: &str) -> Vec<CustomDictItem> {
                     for t in tables {
                         if let Some(s) = t.as_str() {
                             mounted_names.insert(s.to_string());
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // 同时读取万象方案 *.custom.yaml 中的 translator/packs 挂载列表
+    for wx_id in &["wanxiang", "wanxiang_pinyin", "wanxiang_t9", "wanxiang_t9i", "wanxiang_lite", "wanxiang_pro", "wanxiang_pure"] {
+        let wx_custom = u_path.join(format!("{}.custom.yaml", wx_id));
+        if wx_custom.exists() {
+            if let Ok(content) = fs::read_to_string(&wx_custom) {
+                if let Ok(val) = serde_yaml::from_str::<serde_yaml::Value>(&content) {
+                    if let Some(packs) = val
+                        .get("patch")
+                        .and_then(|p| p.get("translator/packs"))
+                        .and_then(|v| v.as_sequence())
+                    {
+                        for p in packs {
+                            if let Some(s) = p.as_str() {
+                                mounted_names.insert(s.to_string());
+                                if let Some(stem) = s.strip_prefix("wx_pack_") {
+                                    mounted_names.insert(format!("custom_dicts/{}", stem));
+                                    mounted_names.insert(stem.to_string());
+                                } else if let Some(stem) = s.strip_prefix("custom_dicts/wanxiang/") {
+                                    mounted_names.insert(format!("custom_dicts/{}", stem));
+                                    mounted_names.insert(stem.to_string());
+                                }
+                            }
                         }
                     }
                 }
@@ -1986,6 +2449,8 @@ pub fn scan_custom_dicts(user_dir: &str) -> Vec<CustomDictItem> {
                 if fname.ends_with(".dict.yaml")
                     && fname != "rime_ice.dict.yaml"
                     && fname != "rime_ice.extended.dict.yaml"
+                    && fname != "custom_phrase.dict.yaml"
+                    && !fname.starts_with("wx_pack_")
                     && !fname.ends_with(".extended.dict.yaml")
                     && (fname.starts_with("custom") || fname.starts_with("user") || fname.starts_with("my") || mounted_names.contains(fname.trim_end_matches(".dict.yaml")))
                 {
@@ -2488,6 +2953,9 @@ pub fn delete_custom_dict_file(user_dir: &str, file_name: &str) -> Result<(), St
     let u_path = Path::new(user_dir);
     let path1 = u_path.join("custom_dicts").join(file_name);
     let path2 = u_path.join(file_name);
+    let stem = file_name.trim_end_matches(".dict.yaml");
+    let wx_pack_root = u_path.join(format!("wx_pack_{}.dict.yaml", stem));
+    let wx_cache_legacy = u_path.join("custom_dicts").join("wanxiang").join(file_name);
 
     if path1.exists() {
         fs::remove_file(path1).map_err(|e| format!("删除文件失败: {}", e))?;
@@ -2495,6 +2963,12 @@ pub fn delete_custom_dict_file(user_dir: &str, file_name: &str) -> Result<(), St
         fs::remove_file(path2).map_err(|e| format!("删除文件失败: {}", e))?;
     } else {
         return Err("未找到指定词库文件".to_string());
+    }
+    if wx_pack_root.exists() {
+        let _ = fs::remove_file(wx_pack_root);
+    }
+    if wx_cache_legacy.exists() {
+        let _ = fs::remove_file(wx_cache_legacy);
     }
     Ok(())
 }
@@ -3961,8 +4435,13 @@ pub fn save_unified_config(user_dir: &str, config: UnifiedFullConfig) -> Result<
     // 预先维护雾凇词库无损外挂清单 (rime_ice.extended.dict.yaml)
     let mounted_custom_dicts: Vec<&CustomDictItem> = config.custom_dicts.iter().filter(|d| d.enabled).collect();
     let has_custom_dicts = !mounted_custom_dicts.is_empty();
+    let ice_schema_path = u_path.join("rime_ice.schema.yaml");
+    let is_ice_active = ice_schema_path.exists() || config.schemas.iter().any(|s| s.enabled && s.id == "rime_ice");
+    let has_any_wanxiang_schema = ["wanxiang", "wanxiang_pinyin", "wanxiang_lite", "wanxiang_pro", "wanxiang_pure"]
+        .iter()
+        .any(|id| u_path.join(format!("{}.schema.yaml", id)).exists());
 
-    if has_custom_dicts {
+    if has_custom_dicts && (is_ice_active || u_path.join("rime_ice.dict.yaml").exists() || !has_any_wanxiang_schema) {
         let mut ext_yaml = String::new();
         ext_yaml.push_str("# Rime dictionary\n# encoding: utf-8\n# 由 WeaselTune 自动生成的雾凇扩展词典挂载清单\n---\n");
         ext_yaml.push_str("name: rime_ice.extended\nversion: \"1.0\"\nsort: by_weight\nuse_preset_vocabulary: true\nimport_tables:\n");
@@ -4020,10 +4499,12 @@ pub fn save_unified_config(user_dir: &str, config: UnifiedFullConfig) -> Result<
 
         let ext_path = u_path.join("rime_ice.extended.dict.yaml");
         let _ = fs::write(ext_path, ext_yaml);
+    } else if !has_custom_dicts {
+        let ext_path = u_path.join("rime_ice.extended.dict.yaml");
+        if ext_path.exists() {
+            let _ = fs::remove_file(ext_path);
+        }
     }
-
-    let ice_schema_path = u_path.join("rime_ice.schema.yaml");
-    let is_ice_active = ice_schema_path.exists() || config.schemas.iter().any(|s| s.enabled && s.id == "rime_ice");
 
     for target_id in &ice_family_ids {
         let is_dp = *target_id != "rime_ice";
@@ -4334,7 +4815,51 @@ pub fn save_unified_config(user_dir: &str, config: UnifiedFullConfig) -> Result<
     }
 
     // D. 万象拼音 (wanxiang 及变体)
-    for wx_id in &["wanxiang", "wanxiang_pinyin", "wanxiang_t9", "wanxiang_t9i", "wanxiang_lite", "wanxiang_pro", "wanxiang_pure"] {
+    let wx_ids = ["wanxiang", "wanxiang_pinyin", "wanxiang_t9", "wanxiang_t9i", "wanxiang_lite", "wanxiang_pro", "wanxiang_pure"];
+    let any_wx_present = wx_ids.iter().any(|wx_id| {
+        u_path.join(format!("{}.schema.yaml", wx_id)).exists()
+            || u_path.join(format!("{}.custom.yaml", wx_id)).exists()
+            || config.schemas.iter().any(|s| s.id == *wx_id)
+    });
+
+    // 若存在万象方案且勾选了独立外挂词库，自动将无调词库转换为带调格式并扁平存放于根目录 wx_pack_<stem>.dict.yaml
+    // （librime 的 translator/packs 仅支持根目录扁平词典名，带子目录路径会导致编译与运行时加载路径不一致）
+    let mut wanxiang_pack_names: Vec<String> = Vec::new();
+    if any_wx_present && has_custom_dicts {
+        let tone_index = WanxiangToneIndex::load_from_user_dir(user_dir);
+        for cd in &mounted_custom_dicts {
+            // 跳过万象内置系统词典 custom_phrase.dict.yaml，避免冲突覆盖
+            if cd.file_name == "custom_phrase.dict.yaml" {
+                continue;
+            }
+            let src_path = {
+                let p = PathBuf::from(&cd.full_path);
+                if p.exists() {
+                    p
+                } else {
+                    let p1 = u_path.join("custom_dicts").join(&cd.file_name);
+                    if p1.exists() { p1 } else { u_path.join(&cd.file_name) }
+                }
+            };
+            if !src_path.exists() {
+                continue;
+            }
+            let stem = cd.file_name.trim_end_matches(".dict.yaml");
+            let pack_name = format!("wx_pack_{}", stem);
+            let dest_path = u_path.join(format!("{}.dict.yaml", pack_name));
+            if let Some(ref idx) = tone_index {
+                if convert_dict_for_wanxiang(&src_path, &dest_path, &pack_name, idx).is_ok() {
+                    wanxiang_pack_names.push(pack_name);
+                } else {
+                    wanxiang_pack_names.push(cd.name.clone());
+                }
+            } else {
+                wanxiang_pack_names.push(cd.name.clone());
+            }
+        }
+    }
+
+    for wx_id in &wx_ids {
         let wx_schema = u_path.join(format!("{}.schema.yaml", wx_id));
         let wx_custom = u_path.join(format!("{}.custom.yaml", wx_id));
         if wx_schema.exists() || wx_custom.exists() || config.schemas.iter().any(|s| s.id == *wx_id) {
@@ -4357,10 +4882,9 @@ pub fn save_unified_config(user_dir: &str, config: UnifiedFullConfig) -> Result<
                 resets.insert(idx, if config.rime_ice_toggles.abbrev { 1 } else { 0 });
             }
 
-            // 候选词旁显示拼音与中英互译互斥处理
-            let ce_enabled = if config.rime_ice_toggles.spelling_hints { false } else { config.rime_ice_toggles.chinese_english };
+            // 万象拼音中 tone_hint 作用于中文候选、english_chinese 作用于英文候选，二者互不冲突，可同时开启
             if let Some(idx) = resolve_switch_index_for_schema(user_dir, wx_id, "chinese_english") {
-                resets.insert(idx, if ce_enabled { 1 } else { 0 });
+                resets.insert(idx, if config.rime_ice_toggles.chinese_english { 1 } else { 0 });
             }
             if let Some(idx) = resolve_switch_index_for_schema(user_dir, wx_id, "emoji") {
                 resets.insert(idx, if config.rime_ice_toggles.emoji { 1 } else { 0 });
@@ -4383,18 +4907,12 @@ pub fn save_unified_config(user_dir: &str, config: UnifiedFullConfig) -> Result<
                 resets.insert(idx, if config.rime_ice_toggles.charset_filter { 1 } else { 0 });
             }
 
-            if config.rime_ice_toggles.spelling_hints {
-                wx_yaml.push_str("  \"translator/spelling_hints\": 30\n");
-                wx_yaml.push_str("  \"translator/always_show_comments\": true\n");
-                if let Some(idx) = resolve_switch_index_for_schema(user_dir, wx_id, "tone_hint") {
-                    resets.insert(idx, 1);
-                }
-            } else {
-                wx_yaml.push_str("  \"translator/spelling_hints\": 0\n");
-                wx_yaml.push_str("  \"translator/always_show_comments\": false\n");
-                if let Some(idx) = resolve_switch_index_for_schema(user_dir, wx_id, "tone_hint") {
-                    resets.insert(idx, 0);
-                }
+            // 万象拼音强制依赖 translator/spelling_hints=30 与 always_show_comments=true 供 super_comment_preedit.lua / super_replacer 接管注释；
+            // 是否显示拼音注释仅通过开关组 comment_off(0) / tone_hint(1) 控制，绝不可将 spelling_hints 设为 0 或 always_show_comments 设为 false！
+            wx_yaml.push_str("  \"translator/spelling_hints\": 30\n");
+            wx_yaml.push_str("  \"translator/always_show_comments\": true\n");
+            if let Some(idx) = resolve_switch_index_for_schema(user_dir, wx_id, "tone_hint") {
+                resets.insert(idx, if config.rime_ice_toggles.spelling_hints { 1 } else { 0 });
             }
             append_switch_resets(&mut wx_yaml, &resets);
 
@@ -4405,18 +4923,37 @@ pub fn save_unified_config(user_dir: &str, config: UnifiedFullConfig) -> Result<
             wx_yaml.push_str(stats_filter_block);
             append_sorting_and_pin_patch(&mut wx_yaml, &config.rime_ice_toggles, false, false);
 
-            // 万象拼音 Octagram 语言模型补丁
+            // 万象拼音外挂自定义词库挂载 (translator/packs，已自动转换为带声调格式)
+            if !wanxiang_pack_names.is_empty() {
+                wx_yaml.push_str("\n  # 万象拼音外挂自定义词库 (已自动转换为带声调格式)\n");
+                wx_yaml.push_str("  \"translator/packs\":\n");
+                for pack in &wanxiang_pack_names {
+                    wx_yaml.push_str(&format!("    - {}\n", pack));
+                }
+            } else {
+                wx_yaml.push_str("\n  # 无启用的外挂自定义词库\n");
+                wx_yaml.push_str("  \"translator/packs\": []\n");
+            }
+
+            // 万象拼音 Octagram 语言模型补丁（对齐万象官方最优参数：min_length=2, rear_penalty=-18）
             if config.rime_ice_toggles.enable_grammar && !config.rime_ice_toggles.grammar_model.trim().is_empty() {
                 let model = config.rime_ice_toggles.grammar_model.trim();
-                let (max_len, min_len) = resolve_grammar_lens(model, config.rime_ice_toggles.grammar_collocation_max_length, config.rime_ice_toggles.grammar_collocation_min_length);
-                wx_yaml.push_str("\n  # Octagram 上下文语言模型补丁 (科学调优)\n");
+                let is_wx_model = model.to_lowercase().contains("wanxiang");
+                let max_len = if config.rime_ice_toggles.grammar_collocation_max_length > 0 {
+                    config.rime_ice_toggles.grammar_collocation_max_length
+                } else if is_wx_model { 6 } else { 5 };
+                let min_len = if config.rime_ice_toggles.grammar_collocation_min_length > 0 {
+                    // 万象方案下若仍为旧默认值 3 且使用万象模型，优先对齐万象官方 2 以覆盖二字词上下文预测
+                    if is_wx_model && config.rime_ice_toggles.grammar_collocation_min_length == 3 { 2 } else { config.rime_ice_toggles.grammar_collocation_min_length }
+                } else { 2 };
+                wx_yaml.push_str("\n  # Octagram 上下文语言模型补丁 (对齐万象官方调优参数)\n");
                 wx_yaml.push_str(&format!("  \"grammar/language\": \"{}\"\n", yaml_escape_str(model)));
                 wx_yaml.push_str(&format!("  \"grammar/collocation_max_length\": {}\n", max_len));
                 wx_yaml.push_str(&format!("  \"grammar/collocation_min_length\": {}\n", min_len));
                 wx_yaml.push_str("  \"grammar/collocation_penalty\": -14\n");
                 wx_yaml.push_str("  \"grammar/non_collocation_penalty\": -6\n");
                 wx_yaml.push_str("  \"grammar/weak_collocation_penalty\": -100\n");
-                wx_yaml.push_str("  \"grammar/rear_penalty\": -20\n");
+                wx_yaml.push_str("  \"grammar/rear_penalty\": -18\n");
                 wx_yaml.push_str("  \"translator/contextual_suggestions\": false\n");
                 wx_yaml.push_str("  \"translator/max_homophones\": 8\n");
             } else {
