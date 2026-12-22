@@ -11,6 +11,7 @@ import {
   FolderOpen,
   Globe,
   Package,
+  Puzzle,
   RefreshCw,
   ShieldCheck,
   Sparkles,
@@ -393,6 +394,7 @@ export const SchemaStoreView: React.FC<SchemaStoreViewProps> = ({
   const schemaItems = useMemo(() => items.filter((i) => i.kind === 'schema'), [items]);
   const grammarItems = useMemo(() => items.filter((i) => i.kind === 'grammar'), [items]);
   const dictItems = useMemo(() => items.filter((i) => i.kind === 'dict'), [items]);
+  const pluginItems = useMemo(() => items.filter((i) => i.kind === 'plugin'), [items]);
 
   const renderStatusBadge = (item: SchemaStoreItem) => {
     if (item.has_update) {
@@ -710,6 +712,7 @@ export const SchemaStoreView: React.FC<SchemaStoreViewProps> = ({
     const isWanxiang = item.id === 'wanxiang';
     const isGrammar = item.kind === 'grammar';
     const isDict = item.kind === 'dict';
+    const isPlugin = item.kind === 'plugin';
     const curVariantId = selectedVariants[item.id] || item.default_variant;
     const selectedDictInstalled =
       isDict && (item.installed_variants || []).includes(curVariantId);
@@ -771,19 +774,23 @@ export const SchemaStoreView: React.FC<SchemaStoreViewProps> = ({
                   ? 'rgba(192, 132, 252, 0.14)'
                   : isDict
                     ? 'rgba(52, 211, 153, 0.14)'
-                    : 'var(--accent-glow)',
+                    : isPlugin
+                      ? 'rgba(251, 191, 36, 0.14)'
+                      : 'var(--accent-glow)',
                 color: isGrammar
                   ? 'var(--accent-purple)'
                   : isDict
                     ? 'var(--accent-green)'
-                    : 'var(--accent)',
+                    : isPlugin
+                      ? 'var(--accent-amber)'
+                      : 'var(--accent)',
                 display: 'flex',
                 alignItems: 'center',
                 justifyContent: 'center',
                 flexShrink: 0,
               }}
             >
-              {isGrammar ? <Cpu size={20} /> : isDict ? <BookMarked size={20} /> : <Package size={20} />}
+              {isGrammar ? <Cpu size={20} /> : isDict ? <BookMarked size={20} /> : isPlugin ? <Puzzle size={20} /> : <Package size={20} />}
             </div>
             <div style={{ minWidth: 0 }}>
               <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
@@ -1383,6 +1390,24 @@ export const SchemaStoreView: React.FC<SchemaStoreViewProps> = ({
               </div>
               <div style={{ display: 'grid', gridTemplateColumns: '1fr', gap: '14px' }}>
                 {dictItems.map(renderCard)}
+              </div>
+            </div>
+          )}
+
+          {/* 可选 Lua 增强插件专区 */}
+          {pluginItems.length > 0 && (
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '8px', paddingLeft: '4px', flexWrap: 'wrap' }}>
+                <Puzzle size={16} color="var(--accent-amber)" />
+                <span style={{ fontSize: '14px', fontWeight: 700, color: 'var(--text-main)' }}>
+                  可选 Lua 增强插件（默认关闭，按需安装）
+                </span>
+                <span style={{ fontSize: '12px', color: 'var(--text-dim)' }}>
+                  安装至 <code className="mono">lua/&lt;插件&gt;/</code> 后，前往「拼音方案与词库」开启并配置偏好
+                </span>
+              </div>
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(420px, 1fr))', gap: '16px' }}>
+                {pluginItems.map(renderCard)}
               </div>
             </div>
           )}

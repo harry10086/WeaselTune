@@ -551,6 +551,34 @@ fn base_catalog() -> Vec<SchemaStoreItem> {
             has_update: false,
             check_error: None,
         },
+        SchemaStoreItem {
+            id: "shi_emoji".to_string(),
+            name: "诗Emoji · 智能候选表情联想".to_string(),
+            subtitle: "YebaiZhao/rime-shi-emoji".to_string(),
+            description: "为中文候选词提供轻量语义 Emoji 预览（仅高亮项显示，不改变候选顺序，默认关闭需按需启用）。Windows 小狼毫推荐开启主键区 0 键快捷上屏；Alt+0 / Alt+回车 仅在 macOS 或部分前端稳定可用。".to_string(),
+            repo: "YebaiZhao/rime-shi-emoji".to_string(),
+            repo_url: "https://github.com/YebaiZhao/rime-shi-emoji".to_string(),
+            kind: "plugin".to_string(),
+            tags: vec!["可选 Lua 插件".to_string(), "主键区 0 键上屏".to_string(), "MIT 开源".to_string(), "默认关闭".to_string()],
+            variants: vec![],
+            default_variant: "latest".to_string(),
+            installed: false,
+            detected_locally: false,
+            installed_version: None,
+            installed_variant: None,
+            installed_updated_at: None,
+            installed_at: None,
+            installed_file_count: 0,
+            installed_variants: vec![],
+            installed_variant_versions: HashMap::new(),
+            latest_version: None,
+            latest_updated_at: None,
+            latest_notes: None,
+            download_url: Some("https://github.com/YebaiZhao/rime-shi-emoji/releases/latest/download/rime-shi-emoji-runtime.zip".to_string()),
+            asset_size_bytes: None,
+            has_update: false,
+            check_error: None,
+        },
     ]
 }
 
@@ -620,6 +648,7 @@ fn detect_local_presence(user_dir: &str, item_id: &str) -> bool {
             base.join("rime_frost.schema.yaml").exists()
                 || base.join("rime_frost_double_pinyin.schema.yaml").exists()
         }
+        "shi_emoji" => base.join("lua").join("shi_emoji").join("filter.lua").exists(),
         _ => false,
     }
 }
@@ -1144,6 +1173,65 @@ async fn resolve_remote_info(
                 asset_size_bytes: None,
             })
         }
+        "shi_emoji" => {
+            match fetch_github_json(
+                client,
+                "https://api.github.com/repos/YebaiZhao/rime-shi-emoji/releases/latest",
+            )
+            .await
+            {
+                Ok(v) => {
+                    let tag = v
+                        .get("tag_name")
+                        .and_then(|s| s.as_str())
+                        .unwrap_or("latest")
+                        .to_string();
+                    let published_at = v
+                        .get("published_at")
+                        .and_then(|s| s.as_str())
+                        .unwrap_or("")
+                        .to_string();
+                    let asset = v.get("assets").and_then(|a| a.as_array()).and_then(|arr| {
+                        arr.iter().find(|a| {
+                            a.get("name").and_then(|n| n.as_str()) == Some("rime-shi-emoji-runtime.zip")
+                        })
+                    });
+                    let dl = asset
+                        .and_then(|a| a.get("browser_download_url").and_then(|s| s.as_str()))
+                        .map(|s| s.to_string())
+                        .unwrap_or_else(|| {
+                            format!(
+                                "https://github.com/YebaiZhao/rime-shi-emoji/releases/download/{}/rime-shi-emoji-runtime.zip",
+                                tag
+                            )
+                        });
+                    let size = asset.and_then(|a| a.get("size").and_then(|s| s.as_u64()));
+                    Ok(ResolvedRemoteInfo {
+                        version: tag,
+                        updated_at: published_at,
+                        notes: Some("诗Emoji 官方运行时压缩包 (rime-shi-emoji-runtime.zip)".to_string()),
+                        download_url: dl,
+                        asset_size_bytes: size,
+                    })
+                }
+                Err(err) => {
+                    if let Some(tag) = resolve_latest_tag_via_web_redirect(client, "YebaiZhao/rime-shi-emoji").await {
+                        Ok(ResolvedRemoteInfo {
+                            version: tag.clone(),
+                            updated_at: String::new(),
+                            notes: Some("诗Emoji 官方运行时压缩包 (rime-shi-emoji-runtime.zip)".to_string()),
+                            download_url: format!(
+                                "https://github.com/YebaiZhao/rime-shi-emoji/releases/download/{}/rime-shi-emoji-runtime.zip",
+                                tag
+                            ),
+                            asset_size_bytes: None,
+                        })
+                    } else {
+                        Err(err)
+                    }
+                }
+            }
+        }
         other => Err(format!("未知的方案 ID: {}", other)),
     }
 }
@@ -1507,6 +1595,9 @@ fn collect_fallback_files_for_untracked_schema(u_path: &Path, item_id: &str) -> 
             collect_files_under_dir(u_path, "cn_dicts_dazhu", &mut files);
             collect_files_under_dir(u_path, "cn_dicts_cell", &mut files);
         }
+        "shi_emoji" => {
+            collect_files_under_dir(u_path, "lua/shi_emoji", &mut files);
+        }
         _ => {}
     }
     files
@@ -1671,7 +1762,7 @@ pub async fn uninstall_schema(
     let removed_files = uninstall_item_files_internal(user_dir, item_id, &mut manifest);
     let _ = save_manifest(user_dir, &manifest);
 
-    let deploy_message = if auto_deploy && item_meta.kind == "schema" {
+    let deploy_message = if auto_deploy && (item_meta.kind == "schema" || item_meta.kind == "plugin") {
         tauri::async_runtime::spawn_blocking(|| deployer::trigger_deploy(None))
             .await
             .ok()
@@ -1827,6 +1918,82 @@ pub fn extract_zip_safely(zip_path: &Path, dest_dir: &Path) -> Result<(Vec<Strin
     }
 
     Ok((extracted_files, skipped_user_files))
+}
+
+/// 专门解压诗Emoji插件 ZIP：仅提取 `lua/shi_emoji/` 下的文件（兼容运行时包与源码包 `rime/lua/shi_emoji/`），
+/// 避免把 README/示例补丁等杂项散落到 Rime 用户目录中
+pub fn extract_shi_emoji_zip(zip_path: &Path, dest_dir: &Path) -> Result<(Vec<String>, usize), String> {
+    let file = fs::File::open(zip_path).map_err(|e| format!("打开压缩包失败: {e}"))?;
+    let mut archive =
+        zip::ZipArchive::new(file).map_err(|e| format!("压缩包格式无效或已损坏: {e}"))?;
+
+    let mut extracted_files: Vec<String> = Vec::new();
+    for i in 0..archive.len() {
+        let mut entry = archive
+            .by_index(i)
+            .map_err(|e| format!("读取压缩包条目失败: {e}"))?;
+        if entry.is_dir() {
+            continue;
+        }
+        let Some(enclosed) = entry.enclosed_name().map(|p| p.to_path_buf()) else {
+            continue;
+        };
+        let norm = normalize_rel_path(&enclosed);
+        let rel_after_marker = if let Some(rest) = norm.strip_prefix("lua/shi_emoji/") {
+            Some(rest)
+        } else if let Some(pos) = norm.find("/lua/shi_emoji/") {
+            Some(&norm[pos + "/lua/shi_emoji/".len()..])
+        } else {
+            None
+        };
+        let Some(sub_rel) = rel_after_marker else {
+            continue;
+        };
+        if sub_rel.is_empty() || sub_rel.starts_with('.') {
+            continue;
+        }
+
+        let target_rel = PathBuf::from("lua").join("shi_emoji").join(sub_rel);
+        let target = dest_dir.join(&target_rel);
+        if let Some(parent) = target.parent() {
+            fs::create_dir_all(parent)
+                .map_err(|e| format!("创建目录 {} 失败: {e}", parent.display()))?;
+        }
+        let staging = target.with_file_name(format!(
+            "{}.wt_tmp",
+            target.file_name().and_then(|n| n.to_str()).unwrap_or("entry")
+        ));
+        let mut out_file = fs::File::create(&staging)
+            .map_err(|e| format!("写入临时文件 {} 失败: {e}", staging.display()))?;
+        let mut buf = [0u8; 64 * 1024];
+        loop {
+            let n = entry
+                .read(&mut buf)
+                .map_err(|e| format!("解压读取失败: {e}"))?;
+            if n == 0 {
+                break;
+            }
+            out_file.write_all(&buf[..n]).map_err(|e| {
+                let _ = fs::remove_file(&staging);
+                format!("解压写入失败: {e}")
+            })?;
+        }
+        out_file.flush().map_err(|e| {
+            let _ = fs::remove_file(&staging);
+            format!("刷新临时文件失败: {e}")
+        })?;
+        drop(out_file);
+        if let Err(e) = replace_file_safely(&staging, &target) {
+            let _ = fs::remove_file(&staging);
+            return Err(e);
+        }
+        extracted_files.push(normalize_rel_path(&target_rel));
+    }
+
+    if extracted_files.is_empty() {
+        return Err("压缩包内未找到 lua/shi_emoji/ 目录，请确认下载包格式".to_string());
+    }
+    Ok((extracted_files, 0))
 }
 
 fn emit_progress(app: &AppHandle, progress: SchemaInstallProgress) {
@@ -2156,6 +2323,25 @@ pub async fn install_or_update(
             merged.push(rel_dict);
         }
         (merged, 0usize)
+    } else if item_id == "shi_emoji" {
+        emit_progress(
+            app,
+            SchemaInstallProgress {
+                item_id: item_id.to_string(),
+                stage: "extracting".to_string(),
+                downloaded_bytes: downloaded,
+                total_bytes,
+                percent: Some(100),
+                message: "正在安全解压诗Emoji插件至 lua/shi_emoji/ ...".to_string(),
+            },
+        );
+        let temp_clone = temp_download_path.clone();
+        let dest_clone = u_path.to_path_buf();
+        let res = tauri::async_runtime::spawn_blocking(move || extract_shi_emoji_zip(&temp_clone, &dest_clone))
+            .await
+            .map_err(|e| format!("解压线程异常: {e}"))?;
+        let _ = fs::remove_file(&temp_download_path);
+        res?
     } else {
         emit_progress(
             app,
@@ -2252,6 +2438,11 @@ pub async fn install_or_update(
         format!(
             "已下载并解压扩展词库 custom_dicts/{}.dict.yaml ({})，可在「拼音方案与词库 → 自定义外挂词库」中勾选挂载",
             effective_variant, remote.version
+        )
+    } else if item_meta.kind == "plugin" {
+        format!(
+            "已成功安装 {} ({}) 至 lua/shi_emoji/（{} 个文件），请前往「拼音方案与词库 → 诗Emoji 插件」中开启并保存部署",
+            item_meta.name, remote.version, extracted_files
         )
     } else {
         let mut extras = Vec::new();

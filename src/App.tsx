@@ -1220,6 +1220,9 @@ export function App() {
                   dictFiles={config.dict_files}
                   customDicts={config.custom_dicts || []}
                   customLuaScripts={config.custom_lua_scripts || []}
+                  shiEmoji={config.shi_emoji}
+                  shiEmojiInstalled={Boolean(config.shi_emoji_installed)}
+                  switcherHotkeys={config.key_bindings.switcher_hotkeys}
                   schemas={config.schemas}
                   userDir={env?.rime_user_dir}
                   availableGrammarModels={env?.available_grammar_models}
@@ -1227,7 +1230,9 @@ export function App() {
                   onTogglesChange={(newToggles) => setConfig({ ...config, rime_ice_toggles: newToggles })}
                   onCustomDictsChange={(newCustomDicts) => setConfig({ ...config, custom_dicts: newCustomDicts })}
                   onCustomLuaScriptsChange={(newScripts) => setConfig({ ...config, custom_lua_scripts: newScripts })}
+                  onShiEmojiChange={(newShiEmoji) => setConfig({ ...config, shi_emoji: newShiEmoji })}
                   onSchemasChange={(newSchemas) => setConfig({ ...config, schemas: newSchemas })}
+                  onNavigateToStore={() => setActiveTab('schema_store')}
                   onRefresh={async () => {
                     if (env?.rime_user_dir) {
                       try {

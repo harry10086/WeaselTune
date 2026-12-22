@@ -544,12 +544,100 @@ fn default_lua_component_type() -> String {
     "translator".to_string()
 }
 
+fn default_shi_emoji_tier() -> String {
+    "general".to_string()
+}
+
+fn default_shi_emoji_skin() -> String {
+    "default".to_string()
+}
+
+fn default_shi_emoji_gender() -> String {
+    "neutral".to_string()
+}
+
+fn default_shi_emoji_default_state() -> String {
+    "remember".to_string()
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
+pub struct ShiEmojiConfig {
+    #[serde(default)]
+    pub enabled: bool,
+    #[serde(default = "default_shi_emoji_default_state")]
+    pub default_state: String, // "remember" | "on" | "off"
+    #[serde(default = "default_shi_emoji_tier")]
+    pub tier: String, // "strict" | "general" | "divergent"
+    #[serde(default)]
+    pub zero_key: bool,
+    #[serde(default)]
+    pub emoji_only: bool,
+    #[serde(default = "default_shi_emoji_skin")]
+    pub skin: String, // "default" | "light" | "medium_light" | "medium" | "medium_dark" | "dark"
+    #[serde(default = "default_shi_emoji_gender")]
+    pub gender: String, // "neutral" | "female" | "male"
+    #[serde(default = "default_true")]
+    pub adult: bool,
+}
+
+impl Default for ShiEmojiConfig {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            default_state: default_shi_emoji_default_state(),
+            tier: default_shi_emoji_tier(),
+            zero_key: false,
+            emoji_only: false,
+            skin: default_shi_emoji_skin(),
+            gender: default_shi_emoji_gender(),
+            adult: true,
+        }
+    }
+}
+
+fn normalize_shi_emoji_default_state(raw: &str) -> &'static str {
+    match raw.trim().to_ascii_lowercase().as_str() {
+        "on" => "on",
+        "off" => "off",
+        _ => "remember",
+    }
+}
+
+fn normalize_shi_emoji_tier(raw: &str) -> &'static str {
+    match raw.trim().to_ascii_lowercase().as_str() {
+        "strict" => "strict",
+        "divergent" => "divergent",
+        _ => "general",
+    }
+}
+
+fn normalize_shi_emoji_skin(raw: &str) -> &'static str {
+    match raw.trim().to_ascii_lowercase().as_str() {
+        "light" => "light",
+        "medium_light" => "medium_light",
+        "medium" => "medium",
+        "medium_dark" => "medium_dark",
+        "dark" => "dark",
+        _ => "default",
+    }
+}
+
+fn normalize_shi_emoji_gender(raw: &str) -> &'static str {
+    match raw.trim().to_ascii_lowercase().as_str() {
+        "female" => "female",
+        "male" => "male",
+        _ => "neutral",
+    }
+}
+
 #[derive(Serialize, Deserialize, Clone, Debug, Default)]
 struct CustomPatchesMetadata {
     #[serde(default)]
     punct_rules: Vec<CustomPunctRule>,
     #[serde(default)]
     lua_scripts: std::collections::HashMap<String, CustomLuaMeta>,
+    #[serde(default)]
+    shi_emoji: Option<ShiEmojiConfig>,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, Default)]
@@ -1274,6 +1362,15 @@ pub fn build_custom_lua_yaml_block_with_offset(
     scripts: &[CustomLuaScriptItem],
     translator_start_idx: usize,
 ) -> String {
+    build_custom_lua_yaml_block_with_options(scripts, translator_start_idx, false)
+}
+
+/// 生成自定义 Lua 脚本（以及可选诗Emoji滤镜）挂载 patch YAML 片段，保证同一份补丁内仅出现唯一的 `engine/filters/+` 键
+pub fn build_custom_lua_yaml_block_with_options(
+    scripts: &[CustomLuaScriptItem],
+    translator_start_idx: usize,
+    append_shi_emoji_filter: bool,
+) -> String {
     let mut translators = Vec::new();
     let mut filters = Vec::new();
     let mut processors = Vec::new();
@@ -1323,11 +1420,18 @@ pub fn build_custom_lua_yaml_block_with_offset(
         }
     }
 
+    if append_shi_emoji_filter {
+        let shi_filter = "lua_filter@*shi_emoji.filter".to_string();
+        if !filters.contains(&shi_filter) {
+            filters.push(shi_filter);
+        }
+    }
+
     if translators.is_empty() && filters.is_empty() && processors.is_empty() && segmentors.is_empty() {
         return String::new();
     }
 
-    let mut out = String::from("\n  # 自定义 Lua 脚本挂载补丁 (lua/custom/)\n");
+    let mut out = String::from("\n  # 自定义 Lua 脚本与插件挂载补丁\n");
     if !processors.is_empty() {
         out.push_str("  \"engine/processors/+\":\n");
         for e in processors {
@@ -1359,6 +1463,34 @@ pub fn build_custom_lua_yaml_block_with_offset(
     out
 }
 
+/// 生成诗Emoji方案级补丁（不含 engine/filters/+，该项已统一合并到 custom_lua_yaml_block 避免重复 YAML 键）
+pub fn build_shi_emoji_schema_yaml_block(cfg: &ShiEmojiConfig, active: bool) -> String {
+    if !active {
+        return String::new();
+    }
+    let tier = normalize_shi_emoji_tier(&cfg.tier);
+    let skin = normalize_shi_emoji_skin(&cfg.skin);
+    let gender = normalize_shi_emoji_gender(&cfg.gender);
+    let default_state = normalize_shi_emoji_default_state(&cfg.default_state);
+    let mut out = String::from("\n  # 诗Emoji 智能候选表情联想插件 (lua/shi_emoji/)\n");
+    out.push_str("  \"engine/processors/@before 0\": lua_processor@*shi_emoji.processor\n");
+    out.push_str(&format!("  \"shi_emoji/tier\": {}\n", tier));
+    out.push_str(&format!("  \"shi_emoji/zero_key\": {}\n", cfg.zero_key));
+    out.push_str(&format!("  \"shi_emoji/emoji_only\": {}\n", cfg.emoji_only));
+    out.push_str(&format!("  \"shi_emoji/skin\": {}\n", skin));
+    out.push_str(&format!("  \"shi_emoji/gender\": {}\n", gender));
+    out.push_str(&format!("  \"shi_emoji/adult\": {}\n", cfg.adult));
+    out.push_str("  \"switches/+\":\n");
+    out.push_str("    - name: shi_emoji\n");
+    if default_state == "on" {
+        out.push_str("      reset: 1\n");
+    } else if default_state == "off" {
+        out.push_str("      reset: 0\n");
+    }
+    out.push_str("      states: [诗Emoji关, 诗Emoji开]\n");
+    out
+}
+
 /// 根据语法模型与当前方案计算推荐搭配长度 (max, min)
 pub fn recommended_grammar_lens(model: &str, is_wanxiang_schema: bool) -> (u32, u32) {
     let is_wx_model = model.to_lowercase().contains("wanxiang");
@@ -1384,6 +1516,10 @@ pub struct UnifiedFullConfig {
     pub custom_punct_rules: Vec<CustomPunctRule>,
     #[serde(default)]
     pub custom_lua_scripts: Vec<CustomLuaScriptItem>,
+    #[serde(default)]
+    pub shi_emoji: ShiEmojiConfig,
+    #[serde(default)]
+    pub shi_emoji_installed: bool,
 }
 
 pub fn parse_weasel_color(val: &serde_yaml::Value, color_format: &str) -> Option<String> {
@@ -4990,6 +5126,8 @@ pub fn load_unified_config(user_dir: &str) -> UnifiedFullConfig {
     let custom_dicts = scan_custom_dicts(user_dir);
     let custom_punct_rules = load_custom_punct_rules(user_dir);
     let custom_lua_scripts = scan_custom_lua_scripts(user_dir);
+    let shi_emoji_installed = u_path.join("lua").join("shi_emoji").join("filter.lua").exists();
+    let shi_emoji = load_custom_patches_meta(user_dir).shi_emoji.unwrap_or_default();
 
     UnifiedFullConfig {
         style,
@@ -5003,6 +5141,8 @@ pub fn load_unified_config(user_dir: &str) -> UnifiedFullConfig {
         custom_dicts,
         custom_punct_rules,
         custom_lua_scripts,
+        shi_emoji,
+        shi_emoji_installed,
     }
 }
 
@@ -5147,7 +5287,7 @@ pub fn save_unified_config(user_dir: &str, config: UnifiedFullConfig) -> Result<
     fs::write(u_path.join("weasel.custom.yaml"), weasel_yaml)
         .map_err(|e| format!("写入 weasel.custom.yaml 失败: {}", e))?;
 
-    // 持久化自定义标点映射与自定义 Lua 挂载元数据，避免保存部署时丢失停用项或组件类型
+    // 持久化自定义标点映射、自定义 Lua 挂载元数据与诗Emoji偏好，避免保存部署时丢失
     {
         let mut meta = load_custom_patches_meta(user_dir);
         meta.punct_rules = config.custom_punct_rules.clone();
@@ -5164,13 +5304,26 @@ pub fn save_unified_config(user_dir: &str, config: UnifiedFullConfig) -> Result<
                 );
             }
         }
+        meta.shi_emoji = Some(config.shi_emoji.clone());
         let _ = save_custom_patches_meta(user_dir, &meta);
     }
 
+    let shi_emoji_installed = u_path.join("lua").join("shi_emoji").join("filter.lua").exists();
+    let shi_emoji_active = config.shi_emoji.enabled && shi_emoji_installed;
+    let shi_emoji_schema_block = build_shi_emoji_schema_yaml_block(&config.shi_emoji, shi_emoji_active);
+
     let custom_punct_yaml_block = build_custom_punct_yaml_block(&config.custom_punct_rules);
-    let custom_lua_yaml_block = build_custom_lua_yaml_block(&config.custom_lua_scripts);
+    let custom_lua_yaml_block = build_custom_lua_yaml_block_with_options(
+        &config.custom_lua_scripts,
+        0,
+        shi_emoji_active,
+    );
     // 薄荷拼音自身占用 engine/translators/@before 0 挂载 custom_phrase，自定义 Lua 翻译器顺延至 @before 1 起，避免重复键
-    let custom_lua_yaml_block_mint = build_custom_lua_yaml_block_with_offset(&config.custom_lua_scripts, 1);
+    let custom_lua_yaml_block_mint = build_custom_lua_yaml_block_with_options(
+        &config.custom_lua_scripts,
+        1,
+        shi_emoji_active,
+    );
 
     // 2. 保存 default.custom.yaml (输入方案与中英按键)
     let mut default_yaml = String::new();
@@ -5213,6 +5366,11 @@ pub fn save_unified_config(user_dir: &str, config: UnifiedFullConfig) -> Result<
     default_yaml.push_str(&format!("  \"switches/@name/traditionalization/reset\": {}\n", if config.rime_ice_toggles.traditionalization { 1 } else { 0 }));
     default_yaml.push_str(&format!("  \"switches/@name/full_shape/reset\": {}\n", if config.rime_ice_toggles.full_shape { 1 } else { 0 }));
     default_yaml.push_str(&format!("  \"switches/@name/ascii_punct/reset\": {}\n", if config.rime_ice_toggles.ascii_punct { 1 } else { 0 }));
+    if shi_emoji_active && normalize_shi_emoji_default_state(&config.shi_emoji.default_state) == "remember" {
+        default_yaml.push_str("\n  # 记住诗Emoji 总开关状态（未设置 reset 时由 switcher 记忆）\n");
+        default_yaml.push_str("  \"switcher/save_options/+\":\n");
+        default_yaml.push_str("    - shi_emoji\n");
+    }
     default_yaml.push_str(&custom_punct_yaml_block);
 
     validate_yaml(&default_yaml, "default.custom.yaml")?;
@@ -5502,6 +5660,7 @@ pub fn save_unified_config(user_dir: &str, config: UnifiedFullConfig) -> Result<
         ice_yaml.push_str(&custom_punct_yaml_block);
         ice_yaml.push_str(stats_filter_block);
         ice_yaml.push_str(&custom_lua_yaml_block);
+        ice_yaml.push_str(&shi_emoji_schema_block);
         append_sorting_and_pin_patch(&mut ice_yaml, &config.rime_ice_toggles, !is_dp, true);
 
         if has_custom_dicts {
@@ -5603,6 +5762,7 @@ pub fn save_unified_config(user_dir: &str, config: UnifiedFullConfig) -> Result<
             frost_yaml.push_str(&custom_punct_yaml_block);
             frost_yaml.push_str(stats_filter_block);
             frost_yaml.push_str(&custom_lua_yaml_block);
+            frost_yaml.push_str(&shi_emoji_schema_block);
             append_sorting_and_pin_patch(&mut frost_yaml, &config.rime_ice_toggles, false, false);
 
             // 白霜拼音 Octagram 上下文语言模型补丁
@@ -5697,6 +5857,7 @@ pub fn save_unified_config(user_dir: &str, config: UnifiedFullConfig) -> Result<
             mint_yaml.push_str(&custom_punct_yaml_block);
             mint_yaml.push_str(stats_filter_block);
             mint_yaml.push_str(&custom_lua_yaml_block_mint);
+            mint_yaml.push_str(&shi_emoji_schema_block);
             append_sorting_and_pin_patch(&mut mint_yaml, &config.rime_ice_toggles, false, false);
 
             // 薄荷拼音 Octagram 上下文语言模型补丁
@@ -5847,6 +6008,7 @@ pub fn save_unified_config(user_dir: &str, config: UnifiedFullConfig) -> Result<
             wx_yaml.push_str(&custom_punct_yaml_block);
             wx_yaml.push_str(stats_filter_block);
             wx_yaml.push_str(&custom_lua_yaml_block);
+            wx_yaml.push_str(&shi_emoji_schema_block);
             append_sorting_and_pin_patch(&mut wx_yaml, &config.rime_ice_toggles, false, false);
 
             // 万象拼音外挂自定义词库挂载 (translator/packs，已自动转换为带声调格式)
@@ -5941,6 +6103,7 @@ pub fn save_unified_config(user_dir: &str, config: UnifiedFullConfig) -> Result<
                 other_yaml.push_str(&custom_punct_yaml_block);
                 other_yaml.push_str(stats_filter_block);
                 other_yaml.push_str(&custom_lua_yaml_block);
+                other_yaml.push_str(&shi_emoji_schema_block);
                 append_sorting_and_pin_patch(&mut other_yaml, &config.rime_ice_toggles, false, false);
 
                 let _ = validate_yaml(&other_yaml, &format!("{}.custom.yaml", s.id));

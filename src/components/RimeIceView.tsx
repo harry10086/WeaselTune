@@ -2,7 +2,8 @@ import React, { useState, useEffect, useMemo } from 'react';
 import { CandidateSortingCard } from './CandidateSortingCard';
 import { SchemaListCard } from './SchemaListCard';
 import { CustomLuaCard } from './CustomLuaCard';
-import { FuzzyPinyinConfig, RimeIceToggles, DictFileInfo, CustomDictItem, CustomLuaScriptItem, SchemaItem, SchemeFeatureItem, SchemaDictMountsInfo, GrammarModelItem } from '../types';
+import { ShiEmojiCard } from './ShiEmojiCard';
+import { FuzzyPinyinConfig, RimeIceToggles, DictFileInfo, CustomDictItem, CustomLuaScriptItem, ShiEmojiConfig, SchemaItem, SchemeFeatureItem, SchemaDictMountsInfo, GrammarModelItem } from '../types';
 import {
   Smile,
   Sparkles,
@@ -39,6 +40,9 @@ interface RimeIceViewProps {
   dictFiles?: DictFileInfo[];
   customDicts?: CustomDictItem[];
   customLuaScripts?: CustomLuaScriptItem[];
+  shiEmoji?: ShiEmojiConfig;
+  shiEmojiInstalled?: boolean;
+  switcherHotkeys?: string[];
   schemas?: SchemaItem[];
   userDir?: string;
   availableGrammarModels?: GrammarModelItem[];
@@ -46,7 +50,9 @@ interface RimeIceViewProps {
   onTogglesChange: (toggles: RimeIceToggles) => void;
   onCustomDictsChange?: (customDicts: CustomDictItem[]) => void;
   onCustomLuaScriptsChange?: (scripts: CustomLuaScriptItem[]) => void;
+  onShiEmojiChange?: (next: ShiEmojiConfig) => void;
   onSchemasChange?: (schemas: SchemaItem[]) => void;
+  onNavigateToStore?: () => void;
   onRefresh?: () => Promise<void>;
 }
 
@@ -56,6 +62,9 @@ export const RimeIceView: React.FC<RimeIceViewProps> = ({
   dictFiles,
   customDicts = [],
   customLuaScripts = [],
+  shiEmoji,
+  shiEmojiInstalled = false,
+  switcherHotkeys,
   schemas = [],
   userDir,
   availableGrammarModels = [],
@@ -63,7 +72,9 @@ export const RimeIceView: React.FC<RimeIceViewProps> = ({
   onTogglesChange,
   onCustomDictsChange,
   onCustomLuaScriptsChange,
+  onShiEmojiChange,
   onSchemasChange,
+  onNavigateToStore,
   onRefresh,
 }) => {
   // 过滤内部反查专用组件（如 radical_pinyin 部件拆字、wanxiang_reverse 反查辅码）
@@ -2365,6 +2376,27 @@ export const RimeIceView: React.FC<RimeIceViewProps> = ({
           scripts={customLuaScripts}
           onChange={onCustomLuaScriptsChange}
           onRefresh={onRefresh}
+        />
+      )}
+
+      {onShiEmojiChange && (
+        <ShiEmojiCard
+          installed={shiEmojiInstalled}
+          switcherHotkeys={switcherHotkeys}
+          config={
+            shiEmoji || {
+              enabled: false,
+              default_state: 'remember',
+              tier: 'general',
+              zero_key: false,
+              emoji_only: false,
+              skin: 'default',
+              gender: 'neutral',
+              adult: true,
+            }
+          }
+          onChange={onShiEmojiChange}
+          onNavigateToStore={onNavigateToStore}
         />
       )}
 

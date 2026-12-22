@@ -1288,7 +1288,7 @@ reduce_english_filter:
         std::fs::write(temp_dir.join("custom_dicts/idiom.dict.yaml"), "name: idiom\n").unwrap();
 
         let catalog = schema_store::get_catalog_with_local_state(u_str);
-        assert_eq!(catalog.len(), 9, "应包含 5 个开源方案 + 2 个语法模型 + 2 个扩展词库包");
+        assert_eq!(catalog.len(), 10, "应包含 5 个开源方案 + 2 个语法模型 + 2 个扩展词库包 + 1 个可选 Lua 插件");
 
         let wx = catalog.iter().find(|i| i.id == "wanxiang").unwrap();
         assert_eq!(wx.variants.len(), 12, "万象应包含 Base/Lite/Pure + 9 种 Pro 辅助码变体");
@@ -1723,5 +1723,182 @@ GPT模型\tgpt mo xing\t100
         let _ = std::fs::remove_dir_all(&src_dir);
         let _ = std::fs::remove_dir_all(&dst_dir);
         let _ = std::fs::remove_file(&zip_path);
+    }
+
+    #[test]
+    fn test_shi_emoji_extract_and_patch_no_duplicate_keys() {
+        use std::io::Write;
+
+        let temp_dir = std::env::temp_dir().join(format!(
+            "weaseltune_test_shi_emoji_{}",
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let _ = std::fs::remove_dir_all(&temp_dir);
+        std::fs::create_dir_all(&temp_dir).unwrap();
+        let u_str = temp_dir.to_str().unwrap();
+
+        // 1. 构造模拟运行时 ZIP（含杂项 README / .example，应只解压 lua/shi_emoji/）
+        let runtime_zip = temp_dir.join("runtime.zip");
+        {
+            let f = std::fs::File::create(&runtime_zip).unwrap();
+            let mut zw = zip::ZipWriter::new(f);
+            let opts = zip::write::SimpleFileOptions::default();
+            zw.start_file("README.md", opts).unwrap();
+            zw.write_all(b"readme").unwrap();
+            zw.start_file("shi_emoji_phrase.custom.yaml.example", opts).unwrap();
+            zw.write_all(b"example").unwrap();
+            zw.start_file("lua/shi_emoji/filter.lua", opts).unwrap();
+            zw.write_all(b"return {}").unwrap();
+            zw.start_file("lua/shi_emoji/processor.lua", opts).unwrap();
+            zw.write_all(b"return {}").unwrap();
+            zw.finish().unwrap();
+        }
+        let (extracted, _) = schema_store::extract_shi_emoji_zip(&runtime_zip, &temp_dir).unwrap();
+        assert_eq!(extracted.len(), 2);
+        assert!(temp_dir.join("lua/shi_emoji/filter.lua").exists());
+        assert!(temp_dir.join("lua/shi_emoji/processor.lua").exists());
+        assert!(!temp_dir.join("README.md").exists());
+        assert!(!temp_dir.join("shi_emoji_phrase.custom.yaml.example").exists());
+
+        // 2. 兼容 GitHub 源码包层级 rime-shi-emoji-main/rime/lua/shi_emoji/
+        let src_zip = temp_dir.join("src.zip");
+        {
+            let f = std::fs::File::create(&src_zip).unwrap();
+            let mut zw = zip::ZipWriter::new(f);
+            let opts = zip::write::SimpleFileOptions::default();
+            zw.start_file("rime-shi-emoji-main/rime/lua/shi_emoji/settings.lua", opts).unwrap();
+            zw.write_all(b"return {}").unwrap();
+            zw.finish().unwrap();
+        }
+        let (src_extracted, _) = schema_store::extract_shi_emoji_zip(&src_zip, &temp_dir).unwrap();
+        assert_eq!(src_extracted, vec!["lua/shi_emoji/settings.lua".to_string()]);
+        assert!(temp_dir.join("lua/shi_emoji/settings.lua").exists());
+
+        // 3. 本地检测状态
+        let catalog = schema_store::get_catalog_with_local_state(u_str);
+        let item = catalog.iter().find(|i| i.id == "shi_emoji").unwrap();
+        assert_eq!(item.kind, "plugin");
+        assert!(item.detected_locally);
+
+        // 4. 同时启用 4 大方案家族 + 自定义 Lua filter/translator/processor + 诗Emoji
+        std::fs::write(temp_dir.join("rime_ice.schema.yaml"), "schema:\n  schema_id: rime_ice\n").unwrap();
+        std::fs::write(temp_dir.join("rime_frost.schema.yaml"), "schema:\n  schema_id: rime_frost\n").unwrap();
+        std::fs::write(temp_dir.join("rime_mint.schema.yaml"), "schema:\n  schema_id: rime_mint\n").unwrap();
+        std::fs::write(temp_dir.join("wanxiang.schema.yaml"), "schema:\n  schema_id: wanxiang\n").unwrap();
+
+        patcher::save_custom_lua_script(
+            u_str,
+            "my_f",
+            "local M = {}\nfunction M.func(input) for c in input:iter() do yield(c) end end\nreturn M\n",
+            "filter",
+            true,
+            "custom filter",
+        ).unwrap();
+        patcher::save_custom_lua_script(
+            u_str,
+            "my_t",
+            "local M = {}\nfunction M.func(input, seg) end\nreturn M\n",
+            "translator",
+            true,
+            "custom translator",
+        ).unwrap();
+        patcher::save_custom_lua_script(
+            u_str,
+            "my_p",
+            "local M = {}\nfunction M.func(key, env) return 2 end\nreturn M\n",
+            "processor",
+            true,
+            "custom processor",
+        ).unwrap();
+
+        let mut cfg = patcher::load_unified_config(u_str);
+        assert!(cfg.shi_emoji_installed);
+        assert!(!cfg.shi_emoji.enabled, "默认应为关闭状态");
+        cfg.shi_emoji = patcher::ShiEmojiConfig {
+            enabled: true,
+            default_state: "remember".to_string(),
+            tier: "divergent".to_string(),
+            zero_key: true,
+            emoji_only: true,
+            skin: "medium".to_string(),
+            gender: "female".to_string(),
+            adult: false,
+        };
+        patcher::save_unified_config(u_str, cfg).unwrap();
+
+        // 校验 default.custom.yaml
+        let def_yaml = std::fs::read_to_string(temp_dir.join("default.custom.yaml")).unwrap();
+        patcher::validate_yaml(&def_yaml, "default.custom.yaml").unwrap();
+        assert!(def_yaml.contains("\"switcher/save_options/+\":\n    - shi_emoji"));
+        assert!(!def_yaml.contains("shi_emoji/reset"), "记忆模式下不应给 shi_emoji 总开关加 reset");
+
+        // 校验 4 大方案补丁均无重复键且配置完整
+        for fname in &[
+            "rime_ice.custom.yaml",
+            "rime_frost.custom.yaml",
+            "rime_mint.custom.yaml",
+            "wanxiang.custom.yaml",
+        ] {
+            let content = std::fs::read_to_string(temp_dir.join(fname)).unwrap();
+            patcher::validate_yaml(&content, fname).unwrap();
+            assert_eq!(content.matches("\"engine/filters/+\":").count(), 1, "{} engine/filters/+ 应唯一", fname);
+            assert_eq!(content.matches("\"engine/processors/@before 0\":").count(), 1, "{} processor @before 0 应唯一", fname);
+            assert_eq!(content.matches("\"switches/+\":").count(), 1, "{} switches/+ 应唯一", fname);
+            assert!(content.contains("lua_filter@*custom.my_f"), "{}", fname);
+            assert!(content.contains("lua_filter@*shi_emoji.filter"), "{}", fname);
+            assert!(content.contains("lua_processor@*shi_emoji.processor"), "{}", fname);
+            assert!(content.contains("\"shi_emoji/tier\": divergent"), "{}", fname);
+            assert!(content.contains("\"shi_emoji/zero_key\": true"), "{}", fname);
+            assert!(content.contains("\"shi_emoji/emoji_only\": true"), "{}", fname);
+            assert!(content.contains("\"shi_emoji/skin\": medium"), "{}", fname);
+            assert!(content.contains("\"shi_emoji/gender\": female"), "{}", fname);
+            assert!(content.contains("\"shi_emoji/adult\": false"), "{}", fname);
+            assert!(content.contains("states: [诗Emoji关, 诗Emoji开]"), "{}", fname);
+            assert!(!content.contains("name: shi_emoji\n      reset:"), "{} 记忆模式下不应含 reset", fname);
+        }
+
+        // 校验 default_state = "on" -> reset: 1 且不写入 save_options
+        let mut cfg_on = patcher::load_unified_config(u_str);
+        cfg_on.shi_emoji.default_state = "on".to_string();
+        patcher::save_unified_config(u_str, cfg_on).unwrap();
+        let def_on = std::fs::read_to_string(temp_dir.join("default.custom.yaml")).unwrap();
+        assert!(!def_on.contains("switcher/save_options/+"));
+        let ice_on = std::fs::read_to_string(temp_dir.join("rime_ice.custom.yaml")).unwrap();
+        patcher::validate_yaml(&ice_on, "rime_ice.custom.yaml").unwrap();
+        assert!(ice_on.contains("- name: shi_emoji\n      reset: 1\n      states: [诗Emoji关, 诗Emoji开]"));
+
+        // 校验 default_state = "off" -> reset: 0 且不写入 save_options
+        let mut cfg_off = patcher::load_unified_config(u_str);
+        cfg_off.shi_emoji.default_state = "off".to_string();
+        patcher::save_unified_config(u_str, cfg_off).unwrap();
+        let def_off = std::fs::read_to_string(temp_dir.join("default.custom.yaml")).unwrap();
+        assert!(!def_off.contains("switcher/save_options/+"));
+        let ice_off = std::fs::read_to_string(temp_dir.join("rime_ice.custom.yaml")).unwrap();
+        patcher::validate_yaml(&ice_off, "rime_ice.custom.yaml").unwrap();
+        assert!(ice_off.contains("- name: shi_emoji\n      reset: 0\n      states: [诗Emoji关, 诗Emoji开]"));
+
+        // 薄荷拼音 translator 顺延至 @before 1，不与 custom_phrase 冲突
+        let mint_yaml = std::fs::read_to_string(temp_dir.join("rime_mint.custom.yaml")).unwrap();
+        assert!(mint_yaml.contains("\"engine/translators/@before 0\": table_translator@custom_phrase"));
+        assert!(mint_yaml.contains("\"engine/translators/@before 1\": lua_translator@*custom.my_t"));
+
+        // 5. 卸载插件后清理目录，再次保存不再挂载缺失 Lua
+        let mut manifest = schema_store::InstalledSchemaManifest::default();
+        let removed = schema_store::uninstall_item_files_internal(u_str, "shi_emoji", &mut manifest);
+        assert!(removed >= 3);
+        assert!(!temp_dir.join("lua/shi_emoji").exists());
+
+        let reloaded = patcher::load_unified_config(u_str);
+        assert!(!reloaded.shi_emoji_installed);
+        assert!(reloaded.shi_emoji.enabled, "偏好仍保留在元数据中便于重装恢复");
+        patcher::save_unified_config(u_str, reloaded).unwrap();
+        let ice_after = std::fs::read_to_string(temp_dir.join("rime_ice.custom.yaml")).unwrap();
+        assert!(!ice_after.contains("shi_emoji.filter"), "插件已卸载时不得继续挂载缺失滤镜");
+        assert!(!ice_after.contains("shi_emoji.processor"), "插件已卸载时不得继续挂载缺失处理器");
+
+        let _ = std::fs::remove_dir_all(&temp_dir);
     }
 }
