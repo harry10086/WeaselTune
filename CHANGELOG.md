@@ -15,6 +15,9 @@
   - **新增「初始开关状态」三选一**：支持 **默认开启**（`reset: 1`）、**默认关闭**（`reset: 0`）与 **记忆上次**（不写 `reset`，通过 `switcher/save_options/+` 记忆），自动互斥避免冲突；
   - **合并主键区 `0` 键行为为三选一**：`关闭` / `原文 + Emoji` / `仅 Emoji`，清晰直观，并明确标注 `Alt+0` / `Alt+回车` 仅在 macOS / 部分前端稳定可用（Windows 小狼毫推荐主键区 `0` 键，不含小键盘 `NumPad 0`）；
   - **归类联动优化**：将 **「发散到重口味 (`shi_emoji/adult`)」** 移入「联想强度档位」区块并仅在「发散 (`divergent`)」档位下启用。
+* 🛠️ **修复「干净切换方案」导致 `schema_list` 为空或部署循环失败的 Bug**：
+  - 安装/干净切换或卸载方案后，自动调用 `repair_default_schema_list` 清理 `default.custom.yaml` 中已删除的旧方案并补全本机可用方案（避免部署报 `missing input schema` / `schema list not defined.`）；
+  - `scan_actual_installed_schemas` 与 `save_unified_config` 增加双重兜底，确保扫描与保存阶段绝不写入空 `schema_list:`。
 
 ## [v0.3.2] - 2026-12-22
 

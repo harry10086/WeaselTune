@@ -1901,4 +1901,56 @@ GPT模型\tgpt mo xing\t100
 
         let _ = std::fs::remove_dir_all(&temp_dir);
     }
+
+    #[test]
+    fn test_schema_list_self_heals_after_clean_switch() {
+        let temp_dir = std::env::temp_dir().join(format!(
+            "weaseltune_test_schema_heal_{}",
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let _ = std::fs::remove_dir_all(&temp_dir);
+        std::fs::create_dir_all(&temp_dir).unwrap();
+        let u_str = temp_dir.to_str().unwrap();
+
+        // 模拟：default.custom.yaml 仍指向已被卸载的 rime_ice，磁盘上只剩 wanxiang.schema.yaml
+        std::fs::write(
+            temp_dir.join("default.custom.yaml"),
+            "patch:\n  \"menu/page_size\": 5\n  schema_list:\n    - schema: rime_ice\n",
+        )
+        .unwrap();
+        std::fs::write(
+            temp_dir.join("wanxiang.schema.yaml"),
+            "schema:\n  schema_id: wanxiang\n  name: 万象拼音\n",
+        )
+        .unwrap();
+
+        // 1. scan_actual_installed_schemas 应自动启用 wanxiang，绝不返回全 false
+        let scanned = patcher::scan_actual_installed_schemas(u_str);
+        let wx = scanned.iter().find(|s| s.id == "wanxiang").unwrap();
+        assert!(wx.enabled, "旧方案被删后应自动激活磁盘上的 wanxiang");
+
+        // 2. repair_default_schema_list 应把失效的 rime_ice 修复为 wanxiang，且保留 menu/page_size
+        let changed = patcher::repair_default_schema_list(u_str).unwrap();
+        assert!(changed);
+        let repaired = std::fs::read_to_string(temp_dir.join("default.custom.yaml")).unwrap();
+        patcher::validate_yaml(&repaired, "default.custom.yaml").unwrap();
+        assert!(repaired.contains("wanxiang"));
+        assert!(!repaired.contains("rime_ice"));
+        assert!(repaired.contains("menu/page_size"));
+
+        // 3. save_unified_config 即使前端误传所有方案 enabled: false，也绝不写入空 schema_list
+        let mut cfg = patcher::load_unified_config(u_str);
+        for s in &mut cfg.schemas {
+            s.enabled = false;
+        }
+        patcher::save_unified_config(u_str, cfg).unwrap();
+        let saved = std::fs::read_to_string(temp_dir.join("default.custom.yaml")).unwrap();
+        patcher::validate_yaml(&saved, "default.custom.yaml").unwrap();
+        assert!(saved.contains("- schema: wanxiang"), "绝不允许生成空 schema_list");
+
+        let _ = std::fs::remove_dir_all(&temp_dir);
+    }
 }

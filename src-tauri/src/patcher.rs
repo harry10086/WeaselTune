@@ -2099,6 +2099,120 @@ pub fn load_preset_color_schemes(user_dir: &str) -> Vec<ColorSchemeItem> {
     list
 }
 
+fn is_helper_schema_id(id: &str) -> bool {
+    matches!(id, "radical_pinyin" | "wanxiang_reverse")
+}
+
+fn pick_preferred_schema_id(schemas: &[SchemaItem]) -> Option<String> {
+    let preferred = [
+        "wanxiang",
+        "wanxiang_pro",
+        "wanxiang_lite",
+        "wanxiang_pure",
+        "wanxiang_pinyin",
+        "rime_ice",
+        "rime_frost",
+        "rime_mint",
+    ];
+    for pref in &preferred {
+        if schemas.iter().any(|s| s.id == *pref && !is_helper_schema_id(&s.id)) {
+            return Some((*pref).to_string());
+        }
+    }
+    schemas
+        .iter()
+        .find(|s| !is_helper_schema_id(&s.id))
+        .map(|s| s.id.clone())
+}
+
+/// 当方案切换/卸载导致 default.custom.yaml 中的 schema_list 为空或指向已删除方案时，自动修复为本机实际存在的可用方案
+pub fn repair_default_schema_list(user_dir: &str) -> Result<bool, String> {
+    let u_path = Path::new(user_dir);
+    let default_custom = u_path.join("default.custom.yaml");
+    let scanned = scan_actual_installed_schemas(user_dir);
+    let existing_ids: std::collections::HashSet<String> = scanned
+        .iter()
+        .filter(|s| !is_helper_schema_id(&s.id) && Path::new(&s.file_path).exists())
+        .map(|s| s.id.clone())
+        .collect();
+    if existing_ids.is_empty() {
+        return Ok(false);
+    }
+
+    let mut root_map = if default_custom.exists() {
+        fs::read_to_string(&default_custom)
+            .ok()
+            .and_then(|c| serde_yaml::from_str::<serde_yaml::Mapping>(&c).ok())
+            .unwrap_or_default()
+    } else {
+        serde_yaml::Mapping::new()
+    };
+
+    let patch_key = serde_yaml::Value::String("patch".to_string());
+    let list_key = serde_yaml::Value::String("schema_list".to_string());
+    let mut patch_map = root_map
+        .get(&patch_key)
+        .and_then(|v| v.as_mapping())
+        .cloned()
+        .unwrap_or_default();
+
+    let current_ids: Vec<String> = patch_map
+        .get(&list_key)
+        .and_then(|v| v.as_sequence())
+        .map(|seq| {
+            seq.iter()
+                .filter_map(|item| item.get("schema").and_then(|s| s.as_str()).map(|s| s.to_string()))
+                .collect()
+        })
+        .unwrap_or_default();
+
+    let mut valid_ids: Vec<String> = current_ids
+        .iter()
+        .filter(|id| existing_ids.contains(*id))
+        .cloned()
+        .collect();
+
+    if valid_ids.is_empty() {
+        let Some(fallback) = pick_preferred_schema_id(
+            &scanned
+                .iter()
+                .filter(|s| existing_ids.contains(&s.id))
+                .cloned()
+                .collect::<Vec<_>>(),
+        ) else {
+            return Ok(false);
+        };
+        valid_ids.push(fallback);
+    }
+
+    // 仅在缺失或存在失效项时才覆写文件，避免无谓触发重新部署
+    if valid_ids == current_ids && default_custom.exists() && patch_map.contains_key(&list_key) {
+        return Ok(false);
+    }
+
+    let new_seq: Vec<serde_yaml::Value> = valid_ids
+        .into_iter()
+        .map(|id| {
+            let mut entry = serde_yaml::Mapping::new();
+            entry.insert(
+                serde_yaml::Value::String("schema".to_string()),
+                serde_yaml::Value::String(id),
+            );
+            serde_yaml::Value::Mapping(entry)
+        })
+        .collect();
+
+    patch_map.insert(list_key, serde_yaml::Value::Sequence(new_seq));
+    root_map.insert(patch_key, serde_yaml::Value::Mapping(patch_map));
+
+    let out = serde_yaml::to_string(&serde_yaml::Value::Mapping(root_map))
+        .map_err(|e| format!("序列化 default.custom.yaml 失败: {e}"))?;
+    validate_yaml(&out, "default.custom.yaml")?;
+    fs::write(&default_custom, out)
+        .map_err(|e| format!("写入 default.custom.yaml 失败: {e}"))?;
+    Ok(true)
+}
+
 pub fn scan_actual_installed_schemas(user_dir: &str) -> Vec<SchemaItem> {
     let mut schemas = Vec::new();
     let u_path = Path::new(user_dir);
@@ -2299,6 +2413,16 @@ pub fn scan_actual_installed_schemas(user_dir: &str) -> Vec<SchemaItem> {
             description: "现代汉语拼音方案，内置精准词库".to_string(),
             file_path: u_path.join("rime_ice.schema.yaml").to_string_lossy().to_string(),
         });
+    } else if !schemas.iter().any(|s| s.enabled && !is_helper_schema_id(&s.id)) {
+        // 防护：当 default.custom.yaml 中的旧方案被卸载删除后，自动激活本机存在的首选方案，避免生成空 schema_list
+        if let Some(best_id) = pick_preferred_schema_id(&schemas) {
+            for s in &mut schemas {
+                if s.id == best_id {
+                    s.enabled = true;
+                    break;
+                }
+            }
+        }
     }
 
     // 默认排序：已激活的按照 active_ids 中的顺序排在最前面；未激活的按照名称排序排在后面
@@ -5330,11 +5454,26 @@ pub fn save_unified_config(user_dir: &str, config: UnifiedFullConfig) -> Result<
     default_yaml.push_str("# WeaselTune 生成的全局输入行为补丁\n");
     default_yaml.push_str("patch:\n");
     default_yaml.push_str(&format!("  \"menu/page_size\": {}\n", config.style.page_size));
-    default_yaml.push_str("  schema_list:\n");
-    for s in &config.schemas {
-        if s.enabled && s.id != "radical_pinyin" && s.id != "wanxiang_reverse" {
-            default_yaml.push_str(&format!("    - schema: {}\n", s.id));
+    let mut active_schema_ids: Vec<String> = config
+        .schemas
+        .iter()
+        .filter(|s| s.enabled && !is_helper_schema_id(&s.id))
+        .filter(|s| {
+            let p = u_path.join(format!("{}.schema.yaml", s.id));
+            p.exists() || !config.schemas.iter().any(|o| u_path.join(format!("{}.schema.yaml", o.id)).exists())
+        })
+        .map(|s| s.id.clone())
+        .collect();
+    if active_schema_ids.is_empty() {
+        // 双重兜底：绝不写入空的 schema_list（会导致 Rime 部署报 "schema list not defined." 循环失败）
+        let disk_schemas = scan_actual_installed_schemas(user_dir);
+        if let Some(best_id) = pick_preferred_schema_id(&disk_schemas) {
+            active_schema_ids.push(best_id);
         }
+    }
+    default_yaml.push_str("  schema_list:\n");
+    for sid in &active_schema_ids {
+        default_yaml.push_str(&format!("    - schema: {}\n", sid));
     }
 
     default_yaml.push_str("\n  # 中英文快捷切换 (ascii_composer)\n");

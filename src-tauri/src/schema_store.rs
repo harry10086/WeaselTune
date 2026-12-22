@@ -1761,6 +1761,9 @@ pub async fn uninstall_schema(
     let mut manifest = load_manifest(user_dir);
     let removed_files = uninstall_item_files_internal(user_dir, item_id, &mut manifest);
     let _ = save_manifest(user_dir, &manifest);
+    if item_meta.kind == "schema" {
+        let _ = crate::patcher::repair_default_schema_list(user_dir);
+    }
 
     let deploy_message = if auto_deploy && (item_meta.kind == "schema" || item_meta.kind == "plugin") {
         tauri::async_runtime::spawn_blocking(|| deployer::trigger_deploy(None))
@@ -2405,6 +2408,11 @@ pub async fn install_or_update(
         },
     );
     let _ = save_manifest(user_dir, &manifest);
+
+    // 安装或干净切换方案后，立即修复 default.custom.yaml 的 schema_list（清除已删除的旧方案，避免部署报 missing input schema / schema list not defined）
+    if item_meta.kind == "schema" {
+        let _ = crate::patcher::repair_default_schema_list(user_dir);
+    }
 
     let deploy_message = if auto_deploy {
         emit_progress(
