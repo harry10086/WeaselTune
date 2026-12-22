@@ -18,6 +18,9 @@
 * 🛠️ **修复「干净切换方案」导致 `schema_list` 为空或部署循环失败的 Bug**：
   - 安装/干净切换或卸载方案后，自动调用 `repair_default_schema_list` 清理 `default.custom.yaml` 中已删除的旧方案并补全本机可用方案（避免部署报 `missing input schema` / `schema list not defined.`）；
   - `scan_actual_installed_schemas` 与 `save_unified_config` 增加双重兜底，确保扫描与保存阶段绝不写入空 `schema_list:`。
+* ⌨️ **修复取消勾选 `- / =` 等翻页键后仍继续翻页的 Bug**：
+  - 写入完整 `"key_binder/bindings"` 时同步置空 `"key_binder/import_preset": ~`，彻底阻止 librime 重新合并 `default.yaml` 的默认 `minus`/`equal` 翻页绑定；
+  - 保留方案内其他全部快捷键（含数字型 `KP_0..KP_9` 的 `send: 0..9`），自动去重并修复全部取消勾选后重载恢复默认的问题。
 
 ## [v0.3.2] - 2026-12-22
 

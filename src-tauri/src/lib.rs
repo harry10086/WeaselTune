@@ -1953,4 +1953,65 @@ GPT模型\tgpt mo xing\t100
 
         let _ = std::fs::remove_dir_all(&temp_dir);
     }
+
+    #[test]
+    fn test_unchecked_paging_keys_removed_from_key_binder() {
+        let temp_dir = std::env::temp_dir().join(format!(
+            "weaseltune_test_paging_keys_{}",
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let _ = std::fs::remove_dir_all(&temp_dir);
+        std::fs::create_dir_all(temp_dir.join("build")).unwrap();
+        let u_str = temp_dir.to_str().unwrap();
+
+        std::fs::write(
+            temp_dir.join("rime_ice.schema.yaml"),
+            "schema:\n  schema_id: rime_ice\n  name: 雾凇拼音\n",
+        )
+        .unwrap();
+        std::fs::write(
+            temp_dir.join("build/rime_ice.schema.yaml"),
+            r#"key_binder:
+  bindings:
+    - { when: composing, accept: Tab, send: Shift+Right }
+    - { when: has_menu, accept: minus, send: Page_Up }
+    - { when: has_menu, accept: equal, send: Page_Down }
+    - { when: has_menu, accept: comma, send: Page_Up }
+    - { when: has_menu, accept: period, send: Page_Down }
+    - { when: always, accept: "Control+Shift+E", toggle: dict_comment }
+    - { when: composing, accept: KP_0, send: 0 }
+    - { when: has_menu, accept: comma, send: Page_Up }
+"#,
+        )
+        .unwrap();
+
+        // 1. 仅保留 comma_period，取消 minus_equal
+        let yaml_block = patcher::build_effective_page_keys_yaml(
+            u_str,
+            "rime_ice",
+            &["comma_period".to_string()],
+        );
+        let full = format!("patch:\n{}", yaml_block);
+        patcher::validate_yaml(&full, "rime_ice.custom.yaml").unwrap();
+        assert!(full.contains("\"key_binder/import_preset\": ~"), "应清空 import_preset 防止 default.yaml 重新合并默认 -/=");
+        assert!(full.contains("\"key_binder/bindings\":"), "应直接覆写 bindings 以清除默认 -/=");
+        assert!(full.contains("accept: \"KP_0\", send: 0"), "应完整保留数字型 send: 0");
+        assert!(!full.contains("accept: minus"), "取消勾选后不应保留 minus 翻页");
+        assert!(!full.contains("accept: equal"), "取消勾选后不应保留 equal 翻页");
+        assert_eq!(full.matches("accept: comma").count(), 1, "comma 翻页应去重为 1 条");
+        assert!(full.contains("accept: \"Tab\""), "应保留 Tab 等其他快捷键");
+        assert!(full.contains("toggle: \"dict_comment\""), "应保留其他功能开关");
+
+        // 2. 全部取消勾选时应能保存并在重新加载后保持为空
+        let mut cfg = patcher::load_unified_config(u_str);
+        cfg.key_bindings.page_up_down_keys = vec![];
+        patcher::save_unified_config(u_str, cfg).unwrap();
+        let reloaded = patcher::load_unified_config(u_str);
+        assert!(reloaded.key_bindings.page_up_down_keys.is_empty(), "全部取消后重载仍应为空");
+
+        let _ = std::fs::remove_dir_all(&temp_dir);
+    }
 }

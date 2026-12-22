@@ -1352,6 +1352,160 @@ pub fn build_custom_punct_yaml_block(rules: &[CustomPunctRule]) -> String {
     out
 }
 
+/// 构建针对指定方案的完整 key_binder/bindings YAML 补丁片段：
+/// 读取 build/<schema_id>.schema.yaml 中已展开的完整按键绑定列表，移除未勾选的翻页键（解决 default.yaml 自带 -/= 取消勾选仍生效的 Bug），
+/// 并严格保留方案内其他所有快捷键（Tab、Shift+Tab、小键盘、Control+Shift 开关等），同时自动去重。
+pub fn build_effective_page_keys_yaml(
+    user_dir: &str,
+    schema_id: &str,
+    selected_keys: &[String],
+) -> String {
+    let u_path = Path::new(user_dir);
+    let build_schema = u_path.join("build").join(format!("{}.schema.yaml", schema_id));
+    let mut base_bindings: Option<Vec<serde_yaml::Value>> = None;
+
+    if build_schema.exists() {
+        if let Ok(c) = fs::read_to_string(&build_schema) {
+            if let Ok(val) = serde_yaml::from_str::<serde_yaml::Value>(&c) {
+                if let Some(seq) = val
+                    .get("key_binder")
+                    .and_then(|kb| kb.get("bindings"))
+                    .and_then(|b| b.as_sequence())
+                {
+                    base_bindings = Some(seq.clone());
+                }
+            }
+        }
+    }
+
+    let is_managed_paging_binding = |item: &serde_yaml::Value| -> bool {
+        let Some(map) = item.as_mapping() else {
+            return false;
+        };
+        let accept = map
+            .get(&serde_yaml::Value::String("accept".to_string()))
+            .and_then(|v| v.as_str())
+            .unwrap_or("");
+        let send = map
+            .get(&serde_yaml::Value::String("send".to_string()))
+            .and_then(|v| v.as_str())
+            .unwrap_or("");
+        matches!(send, "Page_Up" | "Page_Down")
+            && matches!(
+                accept,
+                "comma" | "period" | "minus" | "equal" | "bracketleft" | "bracketright"
+            )
+    };
+
+    let format_scalar = |v: &serde_yaml::Value| -> Option<String> {
+        if let Some(s) = v.as_str() {
+            Some(format!("\"{}\"", yaml_escape_str(s)))
+        } else if let Some(b) = v.as_bool() {
+            Some(b.to_string())
+        } else if let Some(i) = v.as_i64() {
+            Some(i.to_string())
+        } else if let Some(u) = v.as_u64() {
+            Some(u.to_string())
+        } else {
+            None
+        }
+    };
+
+    let format_binding_flow = |map: &serde_yaml::Mapping| -> String {
+        let order = ["when", "accept", "send", "toggle", "select"];
+        let mut parts = Vec::new();
+        for key in &order {
+            let yk = serde_yaml::Value::String((*key).to_string());
+            if let Some(val) = map.get(&yk).and_then(format_scalar) {
+                parts.push(format!("{}: {}", key, val));
+            }
+        }
+        // 保留可能存在的其他字段
+        for (k, v) in map {
+            let Some(ks) = k.as_str() else { continue };
+            if order.contains(&ks) {
+                continue;
+            }
+            if let Some(rendered) = format_scalar(v) {
+                parts.push(format!("{}: {}", ks, rendered));
+            }
+        }
+        format!("{{ {} }}", parts.join(", "))
+    };
+
+    let push_selected = |out: &mut String, seen: &mut std::collections::HashSet<String>| {
+        for key in selected_keys {
+            let pairs: &[(&str, &str)] = match key.as_str() {
+                "comma_period" => &[("comma", "Page_Up"), ("period", "Page_Down")],
+                "minus_equal" => &[("minus", "Page_Up"), ("equal", "Page_Down")],
+                "bracket" => &[("bracketleft", "Page_Up"), ("bracketright", "Page_Down")],
+                _ => continue,
+            };
+            for (accept, send) in pairs {
+                let sig = format!("has_menu|{}|{}", accept, send);
+                if seen.insert(sig) {
+                    out.push_str(&format!(
+                        "    - {{ when: has_menu, accept: {}, send: {} }}\n",
+                        accept, send
+                    ));
+                }
+            }
+        }
+    };
+
+    if let Some(seq) = base_bindings {
+        let mut seen = std::collections::HashSet::new();
+        let mut lines = Vec::new();
+        for item in seq {
+            if is_managed_paging_binding(&item) {
+                continue;
+            }
+            if let Some(map) = item.as_mapping() {
+                let when = map.get(&serde_yaml::Value::String("when".to_string())).and_then(|v| v.as_str()).unwrap_or("");
+                let accept = map.get(&serde_yaml::Value::String("accept".to_string())).and_then(|v| v.as_str()).unwrap_or("");
+                let action = map
+                    .get(&serde_yaml::Value::String("send".to_string()))
+                    .or_else(|| map.get(&serde_yaml::Value::String("toggle".to_string())))
+                    .or_else(|| map.get(&serde_yaml::Value::String("select".to_string())))
+                    .and_then(format_scalar)
+                    .unwrap_or_default();
+                if action.is_empty() {
+                    continue;
+                }
+                let sig = format!("{}|{}|{}", when, accept, action);
+                if seen.insert(sig) {
+                    lines.push(format!("    - {}\n", format_binding_flow(map)));
+                }
+            }
+        }
+
+        let mut out = String::from("\n  # 翻页与按键绑定 (WeaselTune 完整覆写并关闭 import_preset，彻底清除默认 -/= 等未勾选翻页键)\n");
+        out.push_str("  \"key_binder/import_preset\": ~\n");
+        let mut selected_buf = String::new();
+        push_selected(&mut selected_buf, &mut seen);
+        if lines.is_empty() && selected_buf.is_empty() {
+            out.push_str("  \"key_binder/bindings\": []\n");
+        } else {
+            out.push_str("  \"key_binder/bindings\":\n");
+            for l in lines {
+                out.push_str(&l);
+            }
+            out.push_str(&selected_buf);
+        }
+        return out;
+    }
+
+    // 兜底：尚未生成 build/<schema>.schema.yaml 时退回增量追加模式
+    if selected_keys.is_empty() {
+        return String::new();
+    }
+    let mut out = String::from("\n  # 翻页按键绑定 (支持多选启用)\n");
+    out.push_str("  \"key_binder/bindings/+\":\n");
+    let mut seen = std::collections::HashSet::new();
+    push_selected(&mut out, &mut seen);
+    out
+}
+
 /// 生成自定义 Lua 脚本挂载 patch YAML 片段（脚本位于 lua/custom/<name>.lua）
 pub fn build_custom_lua_yaml_block(scripts: &[CustomLuaScriptItem]) -> String {
     build_custom_lua_yaml_block_with_offset(scripts, 0)
@@ -5051,6 +5205,7 @@ pub fn load_unified_config(user_dir: &str) -> UnifiedFullConfig {
     }
 
     // 再读取用户针对方案的 custom.yaml 补丁（拥有最高优先级覆盖）
+    let mut has_explicit_key_bindings = false;
     let mut detected_page_keys = Vec::new();
     for sid in &candidate_schema_ids {
         let custom_path = u_path.join(format!("{}.custom.yaml", sid));
@@ -5139,16 +5294,31 @@ pub fn load_unified_config(user_dir: &str) -> UnifiedFullConfig {
                             if text.contains("derive/uan$/uang/") { fuzzy_pinyin.uan_uang = true; }
                         }
 
-                        // 翻页按键多选探测
+                        // 翻页按键多选探测（仅检查 key_binder/bindings 字段，避免误匹配其他配置）
                         let key_text = serde_yaml::to_string(patch).unwrap_or_default();
-                        if key_text.contains("comma") && key_text.contains("period") && !detected_page_keys.contains(&"comma_period".to_string()) {
-                            detected_page_keys.push("comma_period".to_string());
-                        }
-                        if key_text.contains("minus") && key_text.contains("equal") && !detected_page_keys.contains(&"minus_equal".to_string()) {
-                            detected_page_keys.push("minus_equal".to_string());
-                        }
-                        if (key_text.contains("bracketleft") || key_text.contains("bracketright")) && !detected_page_keys.contains(&"bracket".to_string()) {
-                            detected_page_keys.push("bracket".to_string());
+                        if let Some(kb_val) = patch.get("key_binder/bindings") {
+                            has_explicit_key_bindings = true;
+                            let kb_text = serde_yaml::to_string(kb_val).unwrap_or_default();
+                            if kb_text.contains("comma") && kb_text.contains("period") && !detected_page_keys.contains(&"comma_period".to_string()) {
+                                detected_page_keys.push("comma_period".to_string());
+                            }
+                            if kb_text.contains("minus") && kb_text.contains("equal") && !detected_page_keys.contains(&"minus_equal".to_string()) {
+                                detected_page_keys.push("minus_equal".to_string());
+                            }
+                            if (kb_text.contains("bracketleft") || kb_text.contains("bracketright")) && !detected_page_keys.contains(&"bracket".to_string()) {
+                                detected_page_keys.push("bracket".to_string());
+                            }
+                        } else if let Some(kb_val) = patch.get("key_binder/bindings/+") {
+                            let kb_text = serde_yaml::to_string(kb_val).unwrap_or_default();
+                            if kb_text.contains("comma") && kb_text.contains("period") && !detected_page_keys.contains(&"comma_period".to_string()) {
+                                detected_page_keys.push("comma_period".to_string());
+                            }
+                            if kb_text.contains("minus") && kb_text.contains("equal") && !detected_page_keys.contains(&"minus_equal".to_string()) {
+                                detected_page_keys.push("minus_equal".to_string());
+                            }
+                            if (kb_text.contains("bracketleft") || kb_text.contains("bracketright")) && !detected_page_keys.contains(&"bracket".to_string()) {
+                                detected_page_keys.push("bracket".to_string());
+                            }
                         }
 
                         // 词库探测
@@ -5186,7 +5356,7 @@ pub fn load_unified_config(user_dir: &str) -> UnifiedFullConfig {
         }
     }
 
-    if !detected_page_keys.is_empty() {
+    if has_explicit_key_bindings || !detected_page_keys.is_empty() {
         key_bindings.page_up_down_keys = detected_page_keys;
     }
 
@@ -5795,7 +5965,7 @@ pub fn save_unified_config(user_dir: &str, config: UnifiedFullConfig) -> Result<
             ice_yaml.push_str(&fuzzy_yaml_block);
         }
 
-        ice_yaml.push_str(&page_keys_yaml_block);
+        ice_yaml.push_str(&build_effective_page_keys_yaml(user_dir, target_id, &config.key_bindings.page_up_down_keys));
         ice_yaml.push_str(&custom_punct_yaml_block);
         ice_yaml.push_str(stats_filter_block);
         ice_yaml.push_str(&custom_lua_yaml_block);
@@ -5897,7 +6067,7 @@ pub fn save_unified_config(user_dir: &str, config: UnifiedFullConfig) -> Result<
             if !is_non_full_pinyin_schema(frost_id) {
                 frost_yaml.push_str(&fuzzy_yaml_block);
             }
-            frost_yaml.push_str(&page_keys_yaml_block);
+            frost_yaml.push_str(&build_effective_page_keys_yaml(user_dir, frost_id, &config.key_bindings.page_up_down_keys));
             frost_yaml.push_str(&custom_punct_yaml_block);
             frost_yaml.push_str(stats_filter_block);
             frost_yaml.push_str(&custom_lua_yaml_block);
@@ -5992,7 +6162,7 @@ pub fn save_unified_config(user_dir: &str, config: UnifiedFullConfig) -> Result<
             if !is_non_full_pinyin_schema(mint_id) {
                 mint_yaml.push_str(&fuzzy_yaml_block);
             }
-            mint_yaml.push_str(&page_keys_yaml_block);
+            mint_yaml.push_str(&build_effective_page_keys_yaml(user_dir, mint_id, &config.key_bindings.page_up_down_keys));
             mint_yaml.push_str(&custom_punct_yaml_block);
             mint_yaml.push_str(stats_filter_block);
             mint_yaml.push_str(&custom_lua_yaml_block_mint);
@@ -6143,7 +6313,7 @@ pub fn save_unified_config(user_dir: &str, config: UnifiedFullConfig) -> Result<
             if !is_non_full_pinyin_schema(wx_id) {
                 wx_yaml.push_str(&fuzzy_yaml_block);
             }
-            wx_yaml.push_str(&page_keys_yaml_block);
+            wx_yaml.push_str(&build_effective_page_keys_yaml(user_dir, wx_id, &config.key_bindings.page_up_down_keys));
             wx_yaml.push_str(&custom_punct_yaml_block);
             wx_yaml.push_str(stats_filter_block);
             wx_yaml.push_str(&custom_lua_yaml_block);
@@ -6238,7 +6408,7 @@ pub fn save_unified_config(user_dir: &str, config: UnifiedFullConfig) -> Result<
                 if !is_non_full_pinyin_schema(&s.id) {
                     other_yaml.push_str(&fuzzy_yaml_block);
                 }
-                other_yaml.push_str(&page_keys_yaml_block);
+                other_yaml.push_str(&build_effective_page_keys_yaml(user_dir, &s.id, &config.key_bindings.page_up_down_keys));
                 other_yaml.push_str(&custom_punct_yaml_block);
                 other_yaml.push_str(stats_filter_block);
                 other_yaml.push_str(&custom_lua_yaml_block);
