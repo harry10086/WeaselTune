@@ -1266,6 +1266,14 @@ pub fn build_custom_punct_yaml_block(rules: &[CustomPunctRule]) -> String {
 
 /// 生成自定义 Lua 脚本挂载 patch YAML 片段（脚本位于 lua/custom/<name>.lua）
 pub fn build_custom_lua_yaml_block(scripts: &[CustomLuaScriptItem]) -> String {
+    build_custom_lua_yaml_block_with_offset(scripts, 0)
+}
+
+/// 生成自定义 Lua 脚本挂载 patch YAML 片段，允许指定 translator `@before N` 起始索引以避免与方案内其他 `@before 0` 补丁键冲突
+pub fn build_custom_lua_yaml_block_with_offset(
+    scripts: &[CustomLuaScriptItem],
+    translator_start_idx: usize,
+) -> String {
     let mut translators = Vec::new();
     let mut filters = Vec::new();
     let mut processors = Vec::new();
@@ -1333,9 +1341,13 @@ pub fn build_custom_lua_yaml_block(scripts: &[CustomLuaScriptItem]) -> String {
         }
     }
     if !translators.is_empty() {
-        // 将自定义 translator 插到引擎最前（@before 0），避免被主拼音/英文/自定义短语翻译器压到后面
+        // 将自定义 translator 插到引擎最前（@before 起始索引），避免被主拼音/英文/自定义短语翻译器压到后面
         for (idx, e) in translators.iter().enumerate() {
-            out.push_str(&format!("  \"engine/translators/@before {}\": {}\n", idx, e));
+            out.push_str(&format!(
+                "  \"engine/translators/@before {}\": {}\n",
+                translator_start_idx + idx,
+                e
+            ));
         }
     }
     if !filters.is_empty() {
@@ -5157,6 +5169,8 @@ pub fn save_unified_config(user_dir: &str, config: UnifiedFullConfig) -> Result<
 
     let custom_punct_yaml_block = build_custom_punct_yaml_block(&config.custom_punct_rules);
     let custom_lua_yaml_block = build_custom_lua_yaml_block(&config.custom_lua_scripts);
+    // 薄荷拼音自身占用 engine/translators/@before 0 挂载 custom_phrase，自定义 Lua 翻译器顺延至 @before 1 起，避免重复键
+    let custom_lua_yaml_block_mint = build_custom_lua_yaml_block_with_offset(&config.custom_lua_scripts, 1);
 
     // 2. 保存 default.custom.yaml (输入方案与中英按键)
     let mut default_yaml = String::new();
@@ -5682,7 +5696,7 @@ pub fn save_unified_config(user_dir: &str, config: UnifiedFullConfig) -> Result<
             mint_yaml.push_str(&page_keys_yaml_block);
             mint_yaml.push_str(&custom_punct_yaml_block);
             mint_yaml.push_str(stats_filter_block);
-            mint_yaml.push_str(&custom_lua_yaml_block);
+            mint_yaml.push_str(&custom_lua_yaml_block_mint);
             append_sorting_and_pin_patch(&mut mint_yaml, &config.rime_ice_toggles, false, false);
 
             // 薄荷拼音 Octagram 上下文语言模型补丁
@@ -5727,6 +5741,11 @@ pub fn save_unified_config(user_dir: &str, config: UnifiedFullConfig) -> Result<
         u_path.join(format!("{}.schema.yaml", wx_id)).exists()
             || config.schemas.iter().any(|s| s.enabled && s.id == *wx_id)
     });
+
+    // 检测到万象方案时，自动将 custom_phrase.txt 同步为万象所需的 custom_phrase.dict.yaml
+    if any_wx_present {
+        let _ = crate::phrases::sync_custom_phrase_dict_for_wanxiang(user_dir);
+    }
 
     // 若存在万象方案且勾选了独立外挂词库，自动将无调词库转换为带调格式并扁平存放于根目录 wx_pack_<stem>.dict.yaml
     // （librime 的 translator/packs 仅支持根目录扁平词典名，带子目录路径会导致编译与运行时加载路径不一致）

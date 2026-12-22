@@ -1502,6 +1502,29 @@ GPT模型\tgpt mo xing\t100
         patcher::save_unified_config(u_str, cfg3).unwrap();
         assert_eq!(std::fs::read_to_string(temp_dir.join("wanxiang.custom.yaml")).unwrap(), "# orphan\n");
 
+        // 11. 验证万象 custom_phrase.txt 自动同步为 custom_phrase.dict.yaml 与薄荷 @before 0 无键冲突
+        std::fs::write(temp_dir.join("wanxiang.schema.yaml"), "schema:\n  schema_id: wanxiang\n").unwrap();
+        std::fs::write(temp_dir.join("rime_mint.schema.yaml"), "schema:\n  schema_id: rime_mint\n").unwrap();
+        let sample_phrases = vec![phrases::CustomPhraseItem {
+            id: "1".to_string(),
+            text: "FoliaMD".to_string(),
+            code: "folia".to_string(),
+            weight: Some(10),
+        }];
+        phrases::save_custom_phrases(u_str, sample_phrases, Some("custom_phrase.txt"), Some("wanxiang")).unwrap();
+        let cp_dict = std::fs::read_to_string(temp_dir.join("custom_phrase.dict.yaml")).unwrap();
+        assert!(cp_dict.contains("name: custom_phrase"));
+        assert!(cp_dict.contains("FoliaMD\tfolia\t10"));
+
+        let lua_code = "local M = {}\nfunction M.func(input, seg) local c = Candidate('', seg.start, seg._end, 'ok', '') c.quality = 99999 yield(c) end\nreturn M\n";
+        let _ = patcher::save_custom_lua_script(u_str, "jt_zt_date", lua_code, "translator", true, "").unwrap();
+        let cfg4 = patcher::load_unified_config(u_str);
+        patcher::save_unified_config(u_str, cfg4).unwrap();
+        let mint_custom = std::fs::read_to_string(temp_dir.join("rime_mint.custom.yaml")).unwrap();
+        patcher::validate_yaml(&mint_custom, "rime_mint.custom.yaml").unwrap();
+        assert!(mint_custom.contains("\"engine/translators/@before 0\": table_translator@custom_phrase"));
+        assert!(mint_custom.contains("\"engine/translators/@before 1\": lua_translator@*custom.jt_zt_date"));
+
         let _ = std::fs::remove_dir_all(&temp_dir);
     }
 

@@ -224,5 +224,76 @@ pub fn save_custom_phrases(
     }
 
     fs::write(&p, out).map_err(|e| format!("保存 {} 失败: {}", file_name, e))?;
+
+    // 若本地存在万象拼音方案且保存的是全拼 custom_phrase.txt，同步生成万象所需的 custom_phrase.dict.yaml
+    if file_name == "custom_phrase.txt" {
+        let _ = sync_custom_phrase_dict_for_wanxiang(user_dir);
+    }
+
     Ok(file_name)
+}
+
+/// 检查用户目录下是否存在万象拼音系列方案
+pub fn has_wanxiang_schema(user_dir: &str) -> bool {
+    let u_path = Path::new(user_dir);
+    [
+        "wanxiang",
+        "wanxiang_pinyin",
+        "wanxiang_t9",
+        "wanxiang_t9i",
+        "wanxiang_lite",
+        "wanxiang_pro",
+        "wanxiang_pure",
+    ]
+    .iter()
+    .any(|id| u_path.join(format!("{}.schema.yaml", id)).exists())
+}
+
+/// 将 custom_phrase.txt 同步生成为万象拼音所需的 custom_phrase.dict.yaml
+/// 万象通过 lua_filter@*wanxiang.custom_phrase 读取编译后的 custom_phrase 词典，不直接读 custom_phrase.txt
+pub fn sync_custom_phrase_dict_for_wanxiang(user_dir: &str) -> Result<bool, String> {
+    if !has_wanxiang_schema(user_dir) {
+        return Ok(false);
+    }
+    let u_path = Path::new(user_dir);
+    let txt_path = u_path.join("custom_phrase.txt");
+    if !txt_path.exists() {
+        return Ok(false);
+    }
+
+    let raw = fs::read_to_string(&txt_path)
+        .map_err(|e| format!("读取 custom_phrase.txt 失败: {}", e))?;
+    let (items, _) = parse_phrase_content(&raw);
+    if items.is_empty() {
+        return Ok(false);
+    }
+
+    let mut out = String::new();
+    out.push_str("# Rime dictionary\n");
+    out.push_str("# encoding: utf-8\n");
+    out.push_str("# 由 WeaselTune 自动从 custom_phrase.txt 同步生成（供万象拼音 custom_phrase 词典使用）\n");
+    out.push_str("---\n");
+    out.push_str("name: custom_phrase\n");
+    out.push_str("version: \"LTS\"\n");
+    out.push_str("sort: by_weight\n");
+    out.push_str("use_preset_vocabulary: false\n");
+    out.push_str("...\n");
+
+    for item in items {
+        let text = item.text.trim();
+        let code = item.code.trim();
+        if text.is_empty() || code.is_empty() {
+            continue;
+        }
+        if let Some(w) = item.weight {
+            out.push_str(&format!("{}\t{}\t{}\n", text, code, w));
+        } else {
+            out.push_str(&format!("{}\t{}\n", text, code));
+        }
+    }
+
+    let dict_path = u_path.join("custom_phrase.dict.yaml");
+    fs::write(&dict_path, out)
+        .map_err(|e| format!("同步写入 custom_phrase.dict.yaml 失败: {}", e))?;
+    Ok(true)
 }
