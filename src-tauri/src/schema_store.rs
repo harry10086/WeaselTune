@@ -1577,7 +1577,76 @@ pub fn uninstall_item_files_internal(
         }
     }
 
-    remove_files_and_prune_empty_dirs(u_path, &candidate_files, &keep_set)
+    let mut removed = remove_files_and_prune_empty_dirs(u_path, &candidate_files, &keep_set);
+
+    // 同步清理已卸载方案/词典在 build/ 下对应的编译产物（绝不影响 *.userdb 与 *.gram）
+    let mut stems_to_clean: HashSet<String> = HashSet::new();
+    for rel in &candidate_files {
+        if keep_set.contains(rel) {
+            continue;
+        }
+        let norm = rel.replace('\\', "/");
+        if let Some(fname) = norm.rsplit('/').next() {
+            if let Some(stem) = fname.strip_suffix(".schema.yaml") {
+                stems_to_clean.insert(stem.to_string());
+            } else if let Some(stem) = fname.strip_suffix(".dict.yaml") {
+                stems_to_clean.insert(stem.to_string());
+            }
+        }
+    }
+
+    // 卸载万象方案时，顺手清理 WeaselTune 自动生成的 wx_pack_*.dict.yaml 与对应 build/ 缓存
+    if item_id == "wanxiang" {
+        if let Ok(entries) = fs::read_dir(u_path) {
+            for entry in entries.flatten() {
+                if !entry.path().is_file() {
+                    continue;
+                }
+                if let Some(fname) = entry.file_name().to_str() {
+                    if fname.starts_with("wx_pack_") && fname.ends_with(".dict.yaml") {
+                        if fs::remove_file(entry.path()).is_ok() {
+                            removed += 1;
+                        }
+                        if let Some(stem) = fname.strip_suffix(".dict.yaml") {
+                            stems_to_clean.insert(stem.to_string());
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    let build_dir = u_path.join("build");
+    if build_dir.exists() && !stems_to_clean.is_empty() {
+        for stem in &stems_to_clean {
+            for ext in &[".table.bin", ".prism.bin", ".reverse.bin", ".schema.yaml"] {
+                let p = build_dir.join(format!("{}{}", stem, ext));
+                if p.is_file() && fs::remove_file(&p).is_ok() {
+                    removed += 1;
+                }
+            }
+        }
+    }
+
+    // 万象卸载兜底清理 build/ 下任何遗留的 wanxiang* / wx_pack_* 编译缓存（保留用户词典与模型）
+    if item_id == "wanxiang" && build_dir.exists() {
+        if let Ok(entries) = fs::read_dir(&build_dir) {
+            for entry in entries.flatten() {
+                if !entry.path().is_file() {
+                    continue;
+                }
+                if let Some(fname) = entry.file_name().to_str() {
+                    if fname.starts_with("wanxiang") || fname.starts_with("wx_pack_") {
+                        if fs::remove_file(entry.path()).is_ok() {
+                            removed += 1;
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    removed
 }
 
 pub async fn uninstall_schema(

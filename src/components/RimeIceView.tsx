@@ -1,6 +1,8 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import { CandidateSortingCard } from './CandidateSortingCard';
-import { FuzzyPinyinConfig, RimeIceToggles, DictFileInfo, CustomDictItem, SchemaItem, SchemeFeatureItem, SchemaDictMountsInfo, GrammarModelItem } from '../types';
+import { SchemaListCard } from './SchemaListCard';
+import { CustomLuaCard } from './CustomLuaCard';
+import { FuzzyPinyinConfig, RimeIceToggles, DictFileInfo, CustomDictItem, CustomLuaScriptItem, SchemaItem, SchemeFeatureItem, SchemaDictMountsInfo, GrammarModelItem } from '../types';
 import {
   Smile,
   Sparkles,
@@ -36,12 +38,15 @@ interface RimeIceViewProps {
   toggles: RimeIceToggles;
   dictFiles?: DictFileInfo[];
   customDicts?: CustomDictItem[];
+  customLuaScripts?: CustomLuaScriptItem[];
   schemas?: SchemaItem[];
   userDir?: string;
   availableGrammarModels?: GrammarModelItem[];
   onFuzzyChange: (fuzzy: FuzzyPinyinConfig) => void;
   onTogglesChange: (toggles: RimeIceToggles) => void;
   onCustomDictsChange?: (customDicts: CustomDictItem[]) => void;
+  onCustomLuaScriptsChange?: (scripts: CustomLuaScriptItem[]) => void;
+  onSchemasChange?: (schemas: SchemaItem[]) => void;
   onRefresh?: () => Promise<void>;
 }
 
@@ -50,12 +55,15 @@ export const RimeIceView: React.FC<RimeIceViewProps> = ({
   toggles,
   dictFiles,
   customDicts = [],
+  customLuaScripts = [],
   schemas = [],
   userDir,
   availableGrammarModels = [],
   onFuzzyChange,
   onTogglesChange,
   onCustomDictsChange,
+  onCustomLuaScriptsChange,
+  onSchemasChange,
   onRefresh,
 }) => {
   // 过滤内部反查专用组件（如 radical_pinyin 部件拆字、wanxiang_reverse 反查辅码）
@@ -115,6 +123,16 @@ export const RimeIceView: React.FC<RimeIceViewProps> = ({
   const [mountsLoading, setMountsLoading] = useState<boolean>(false);
   const [categoryFilter, setCategoryFilter] = useState<string>('all');
   const [copiedTrigger, setCopiedTrigger] = useState<string | null>(null);
+  const [hoveredFeatureIdx, setHoveredFeatureIdx] = useState<number | null>(null);
+  const [tooltipPos, setTooltipPos] = useState<{ openDown: boolean; alignRight: boolean }>({ openDown: false, alignRight: false });
+
+  const getRecommendedGrammarLens = (modelName: string, targetIsWanxiang: boolean) => {
+    const isWxModel = (modelName || '').toLowerCase().includes('wanxiang');
+    if (isWxModel) {
+      return { max: 6, min: targetIsWanxiang ? 2 : 3 };
+    }
+    return { max: 5, min: 2 };
+  };
 
   const [importing, setImporting] = useState(false);
   const [newDictModalOpen, setNewDictModalOpen] = useState(false);
@@ -436,89 +454,151 @@ export const RimeIceView: React.FC<RimeIceViewProps> = ({
             正在动态解析方案配置特性...
           </div>
         ) : (
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(320px, 1fr))', gap: '14px' }}>
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(230px, 1fr))', gap: '10px' }}>
             {filteredFeatures.map((item, idx) => (
               <div
                 key={idx}
+                onMouseEnter={(e) => {
+                  const rect = e.currentTarget.getBoundingClientRect();
+                  const openDown = rect.top < 240;
+                  const alignRight = window.innerWidth - rect.left < 360;
+                  setTooltipPos({ openDown, alignRight });
+                  setHoveredFeatureIdx(idx);
+                }}
+                onMouseLeave={() => setHoveredFeatureIdx(null)}
                 style={{
-                  padding: '16px',
-                  borderRadius: '12px',
+                  position: 'relative',
+                  padding: '10px 12px',
+                  borderRadius: '10px',
                   backgroundColor: 'var(--bg-tertiary)',
-                  border: '1px solid var(--border)',
+                  border: hoveredFeatureIdx === idx ? '1px solid rgba(56, 189, 248, 0.5)' : '1px solid var(--border)',
                   display: 'flex',
                   flexDirection: 'column',
-                  gap: '8px',
+                  gap: '5px',
+                  transition: 'border-color 0.15s ease',
+                  cursor: 'help',
                 }}
               >
-                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px' }}>
-                  <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '6px' }}>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '6px', minWidth: 0 }}>
                     <span
                       className="mono"
                       style={{
-                        padding: '2px 8px',
+                        padding: '1px 6px',
                         borderRadius: '4px',
                         backgroundColor: 'rgba(56, 189, 248, 0.15)',
                         color: 'var(--accent)',
                         fontWeight: 700,
-                        fontSize: '13px',
+                        fontSize: '12px',
                         border: '1px solid rgba(56, 189, 248, 0.3)',
+                        flexShrink: 0,
                       }}
                     >
                       {item.trigger}
                     </span>
-                    <span style={{ fontSize: '14px', fontWeight: 700, color: 'var(--text-main)' }}>
+                    <span
+                      style={{
+                        fontSize: '13px',
+                        fontWeight: 700,
+                        color: 'var(--text-main)',
+                        overflow: 'hidden',
+                        textOverflow: 'ellipsis',
+                        whiteSpace: 'nowrap',
+                      }}
+                    >
                       {item.name}
                     </span>
                   </div>
-                </div>
-
-                <div style={{ fontSize: '12px', color: 'var(--text-muted)', lineHeight: '1.5' }}>
-                  {item.description}
-                </div>
-
-                <div
-                  style={{
-                    backgroundColor: 'rgba(15, 23, 42, 0.7)',
-                    padding: '8px 10px',
-                    borderRadius: '6px',
-                    border: '1px solid rgba(148, 163, 184, 0.15)',
-                    display: 'flex',
-                    alignItems: 'flex-start',
-                    justifyContent: 'space-between',
-                    gap: '8px',
-                    fontSize: '11px',
-                    color: '#94a3b8',
-                  }}
-                >
-                  <div style={{ wordBreak: 'break-word', lineHeight: '1.5', flex: 1 }}>
-                    <span style={{ color: '#64748b' }}>效果：</span>{item.example}
-                  </div>
                   <button
                     type="button"
-                    onClick={() => handleCopy(item.example)}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      handleCopy(item.example);
+                    }}
                     style={{
-                      display: 'flex',
+                      display: 'inline-flex',
                       alignItems: 'center',
-                      gap: '4px',
                       background: 'none',
                       border: 'none',
                       color: copiedTrigger === item.example ? '#34d399' : '#38bdf8',
                       cursor: 'pointer',
-                      fontSize: '11px',
+                      padding: '2px',
                       flexShrink: 0,
-                      marginTop: '2px',
                     }}
                     title="复制示例"
                   >
                     {copiedTrigger === item.example ? <Check size={12} /> : <Copy size={12} />}
-                    {copiedTrigger === item.example ? '已复制' : '复制'}
                   </button>
                 </div>
+
+                {/* 紧凑单行简介，鼠标悬停立即弹出全部内容 */}
+                <div
+                  style={{
+                    fontSize: '11.5px',
+                    color: 'var(--text-muted)',
+                    lineHeight: '1.4',
+                    overflow: 'hidden',
+                    textOverflow: 'ellipsis',
+                    whiteSpace: 'nowrap',
+                  }}
+                >
+                  {item.description}
+                </div>
+
+                {hoveredFeatureIdx === idx && (
+                  <div
+                    style={{
+                      position: 'absolute',
+                      ...(tooltipPos.alignRight ? { right: '0' } : { left: '0' }),
+                      ...(tooltipPos.openDown
+                        ? { top: 'calc(100% + 8px)' }
+                        : { bottom: 'calc(100% + 8px)' }),
+                      minWidth: '260px',
+                      maxWidth: '340px',
+                      zIndex: 60,
+                      padding: '12px 14px',
+                      borderRadius: '10px',
+                      backgroundColor: 'var(--bg-secondary)',
+                      border: '1px solid var(--border-accent)',
+                      boxShadow: '0 10px 28px rgba(0, 0, 0, 0.42)',
+                      pointerEvents: 'none',
+                      display: 'flex',
+                      flexDirection: 'column',
+                      gap: '6px',
+                    }}
+                  >
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '6px', fontSize: '12px', fontWeight: 700, color: 'var(--accent)' }}>
+                      <span className="mono">{item.trigger}</span>
+                      <span style={{ color: 'var(--text-main)' }}>{item.name}</span>
+                    </div>
+                    <div style={{ fontSize: '12px', color: 'var(--text-main)', lineHeight: 1.6, whiteSpace: 'pre-wrap' }}>
+                      {item.description}
+                    </div>
+                    {item.example && (
+                      <div style={{ fontSize: '11px', color: 'var(--text-muted)', lineHeight: 1.5, borderTop: '1px solid var(--border)', paddingTop: '6px', wordBreak: 'break-word' }}>
+                        示例：{item.example}
+                      </div>
+                    )}
+                  </div>
+                )}
               </div>
             ))}
           </div>
         )}
       </div>
+
+      {/* 输入方案选单与优先级（紧跟特色功能介绍之后，先看介绍再选方案进行设置） */}
+      {onSchemasChange && (
+        <SchemaListCard
+          schemas={schemas}
+          onSchemasChange={onSchemasChange}
+          onSelectDefault={(newDefaultId) => {
+            setSelectedSchemaId(newDefaultId);
+            setManualSchemaId(newDefaultId);
+          }}
+        />
+      )}
+
       {/* 词库与字表定制专区 (按方案动态智能解析真实主词库) */}
       <div className="glass-panel" style={{ padding: '24px', borderRadius: '16px' }}>
         <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '8px', flexWrap: 'wrap', gap: '10px' }}>
@@ -2065,12 +2145,12 @@ export const RimeIceView: React.FC<RimeIceViewProps> = ({
                       if (checked && (!defaultModel || defaultModel.trim() === '')) {
                         defaultModel = availableGrammarModels[0]?.name || (isWanxiang ? 'wanxiang-lts-zh-hans' : 'zh-hans-t-essay-bgw');
                       }
-                      const isWx = (defaultModel || '').toLowerCase().includes('wanxiang');
+                      const rec = getRecommendedGrammarLens(defaultModel || '', isWanxiang);
                       updateToggles({
                         enable_grammar: checked,
                         grammar_model: defaultModel,
-                        grammar_collocation_max_length: toggles.grammar_collocation_max_length || (isWx ? 6 : 5),
-                        grammar_collocation_min_length: toggles.grammar_collocation_min_length || (isWx && !isWanxiang ? 3 : 2),
+                        grammar_collocation_max_length: rec.max,
+                        grammar_collocation_min_length: rec.min,
                       });
                     }}
                   />
@@ -2081,7 +2161,10 @@ export const RimeIceView: React.FC<RimeIceViewProps> = ({
               {/* 展开的语言模型参数配置 */}
               {toggles.enable_grammar && (() => {
                 const activeModelName = toggles.grammar_model || availableGrammarModels[0]?.name || (isWanxiang ? 'wanxiang-lts-zh-hans' : 'zh-hans-t-essay-bgw');
-                const isWanxiangModel = activeModelName.toLowerCase().includes('wanxiang');
+                const recLens = getRecommendedGrammarLens(activeModelName, isWanxiang);
+                const curMaxLen = toggles.grammar_collocation_max_length && toggles.grammar_collocation_max_length > 0 ? toggles.grammar_collocation_max_length : recLens.max;
+                const curMinLen = toggles.grammar_collocation_min_length && toggles.grammar_collocation_min_length > 0 ? toggles.grammar_collocation_min_length : recLens.min;
+                const isModifiedFromRec = curMaxLen !== recLens.max || curMinLen !== recLens.min;
                 return (
                   <div
                     style={{
@@ -2104,11 +2187,11 @@ export const RimeIceView: React.FC<RimeIceViewProps> = ({
                             value={toggles.grammar_model || availableGrammarModels[0]?.name || ''}
                             onChange={(e) => {
                               const val = e.target.value;
-                              const isWx = val.toLowerCase().includes('wanxiang');
+                              const rec = getRecommendedGrammarLens(val, isWanxiang);
                               updateToggles({
                                 grammar_model: val,
-                                grammar_collocation_max_length: isWx ? 6 : 5,
-                                grammar_collocation_min_length: isWx && !isWanxiang ? 3 : 2,
+                                grammar_collocation_max_length: rec.max,
+                                grammar_collocation_min_length: rec.min,
                               });
                             }}
                             style={{
@@ -2133,11 +2216,11 @@ export const RimeIceView: React.FC<RimeIceViewProps> = ({
                             value={toggles.grammar_model || (isWanxiang ? 'wanxiang-lts-zh-hans' : 'zh-hans-t-essay-bgw')}
                             onChange={(e) => {
                               const val = e.target.value;
-                              const isWx = val.toLowerCase().includes('wanxiang');
+                              const rec = getRecommendedGrammarLens(val, isWanxiang);
                               updateToggles({
                                 grammar_model: val,
-                                grammar_collocation_max_length: isWx ? 6 : 5,
-                                grammar_collocation_min_length: isWx && !isWanxiang ? 3 : 2,
+                                grammar_collocation_max_length: rec.max,
+                                grammar_collocation_min_length: rec.min,
                               });
                             }}
                             placeholder="模型文件名（不含 .gram 后缀）"
@@ -2158,10 +2241,10 @@ export const RimeIceView: React.FC<RimeIceViewProps> = ({
                       <div>
                         <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '6px' }}>
                           <label style={{ fontSize: '12px', fontWeight: 600, color: 'var(--text-main)' }}>
-                            搭配最大长度 <span style={{ fontSize: '11px', color: '#10b981', fontWeight: 500 }}>(推荐 {isWanxiangModel ? '6' : '5'} 词)</span>
+                            搭配最大长度 <span style={{ fontSize: '11px', color: '#10b981', fontWeight: 500 }}>(推荐 {recLens.max} 词)</span>
                           </label>
                           <span style={{ fontSize: '12px', fontWeight: 700, color: '#0284c7' }}>
-                            {toggles.grammar_collocation_max_length ?? (isWanxiangModel ? 6 : 5)} 词
+                            {curMaxLen} 词
                           </span>
                         </div>
                         <input
@@ -2169,7 +2252,7 @@ export const RimeIceView: React.FC<RimeIceViewProps> = ({
                           min="2"
                           max="8"
                           step="1"
-                          value={toggles.grammar_collocation_max_length ?? (isWanxiangModel ? 6 : 5)}
+                          value={curMaxLen}
                           onChange={(e) => updateToggles({ grammar_collocation_max_length: parseInt(e.target.value, 10) })}
                           style={{ width: '100%', cursor: 'pointer' }}
                           title="万象模型推荐 6 词，Qwen 等轻量模型推荐 5 词；过大数值可能引起长句输入卡顿"
@@ -2180,10 +2263,10 @@ export const RimeIceView: React.FC<RimeIceViewProps> = ({
                       <div>
                         <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '6px' }}>
                           <label style={{ fontSize: '12px', fontWeight: 600, color: 'var(--text-main)' }}>
-                            搭配最小长度 <span style={{ fontSize: '11px', color: '#10b981', fontWeight: 500 }}>(推荐 {isWanxiangModel && !isWanxiang ? '3' : '2'} 词)</span>
+                            搭配最小长度 <span style={{ fontSize: '11px', color: '#10b981', fontWeight: 500 }}>(推荐 {recLens.min} 词)</span>
                           </label>
                           <span style={{ fontSize: '12px', fontWeight: 700, color: '#0284c7' }}>
-                            {toggles.grammar_collocation_min_length ?? (isWanxiangModel && !isWanxiang ? 3 : 2)} 词
+                            {curMinLen} 词
                           </span>
                         </div>
                         <input
@@ -2191,7 +2274,7 @@ export const RimeIceView: React.FC<RimeIceViewProps> = ({
                           min="1"
                           max="4"
                           step="1"
-                          value={toggles.grammar_collocation_min_length ?? (isWanxiangModel && !isWanxiang ? 3 : 2)}
+                          value={curMinLen}
                           onChange={(e) => updateToggles({ grammar_collocation_min_length: parseInt(e.target.value, 10) })}
                           style={{ width: '100%', cursor: 'pointer' }}
                           title={isWanxiang ? "万象拼音官方默认推荐 2 词（覆盖二字词与长句上下文预测）" : "雾凇/白霜搭配万象模型推荐 3 词，Qwen 模型推荐 2 词"}
@@ -2210,33 +2293,56 @@ export const RimeIceView: React.FC<RimeIceViewProps> = ({
                       backgroundColor: 'var(--bg-secondary)',
                       fontSize: '12px',
                       color: 'var(--text-dim)',
+                      gap: '10px',
+                      flexWrap: 'wrap',
                     }}
                   >
                     <span>
-                      💡 万象拼音官方针对词库加权进行了精密调校，搭配 <code>wanxiang-lts-zh-hans.gram</code> 可获得极佳的长句联想体验。修改后请点击右上角【保存并部署】。
+                      💡 切换模型时会自动将最大/最小搭配长度设为推荐值（当前推荐：<strong>{recLens.max} / {recLens.min}</strong>）。修改后请点击右上角【保存并部署】。
                     </span>
-                    {userDir && (
-                      <button
-                        type="button"
-                        onClick={() => invoke('open_in_explorer', { path: userDir })}
-                        style={{
-                          display: 'inline-flex',
-                          alignItems: 'center',
-                          gap: '4px',
-                          padding: '4px 10px',
-                          borderRadius: '6px',
-                          backgroundColor: 'var(--bg-tertiary)',
-                          border: '1px solid var(--border)',
-                          color: 'var(--text-main)',
-                          fontSize: '11px',
-                          cursor: 'pointer',
-                          flexShrink: 0,
-                          marginLeft: '12px',
-                        }}
-                      >
-                        <FolderOpen size={13} /> 打开配置目录
-                      </button>
-                    )}
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexShrink: 0 }}>
+                      {isModifiedFromRec && (
+                        <button
+                          type="button"
+                          onClick={() => updateToggles({
+                            grammar_collocation_max_length: recLens.max,
+                            grammar_collocation_min_length: recLens.min,
+                          })}
+                          style={{
+                            padding: '4px 10px',
+                            borderRadius: '6px',
+                            backgroundColor: 'rgba(16, 185, 129, 0.14)',
+                            border: '1px solid rgba(16, 185, 129, 0.4)',
+                            color: '#10b981',
+                            fontSize: '11px',
+                            fontWeight: 600,
+                            cursor: 'pointer',
+                          }}
+                        >
+                          恢复推荐值 ({recLens.max}/{recLens.min})
+                        </button>
+                      )}
+                      {userDir && (
+                        <button
+                          type="button"
+                          onClick={() => invoke('open_in_explorer', { path: userDir })}
+                          style={{
+                            display: 'inline-flex',
+                            alignItems: 'center',
+                            gap: '4px',
+                            padding: '4px 10px',
+                            borderRadius: '6px',
+                            backgroundColor: 'var(--bg-tertiary)',
+                            border: '1px solid var(--border)',
+                            color: 'var(--text-main)',
+                            fontSize: '11px',
+                            cursor: 'pointer',
+                          }}
+                        >
+                          <FolderOpen size={13} /> 打开配置目录
+                        </button>
+                      )}
+                    </div>
                   </div>
                 </div>
               );
@@ -2252,6 +2358,15 @@ export const RimeIceView: React.FC<RimeIceViewProps> = ({
         isIceDoublePinyin={isIceDoublePinyin}
         updateToggles={updateToggles}
       />
+
+      {onCustomLuaScriptsChange && (
+        <CustomLuaCard
+          userDir={userDir}
+          scripts={customLuaScripts}
+          onChange={onCustomLuaScriptsChange}
+          onRefresh={onRefresh}
+        />
+      )}
 
       {/* 新建词库文件模态弹窗 */}
       {newDictModalOpen && (

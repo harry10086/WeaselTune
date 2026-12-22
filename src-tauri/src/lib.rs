@@ -469,6 +469,59 @@ async fn download_and_apply_app_update(
     updater::download_and_apply_update(&app, &version_tag, mirror_prefix.as_deref()).await
 }
 
+#[tauri::command]
+fn validate_custom_lua_script(
+    content: String,
+    component_type: String,
+) -> patcher::LuaValidationResult {
+    patcher::validate_lua_script(&content, &component_type)
+}
+
+#[tauri::command]
+fn read_custom_lua_script(user_dir: String, file_name: String) -> Result<String, String> {
+    let actual_dir = resolve_actual_user_dir(Some(&user_dir))?;
+    patcher::read_custom_lua_script(&actual_dir, &file_name)
+}
+
+#[tauri::command]
+fn save_custom_lua_script(
+    user_dir: String,
+    name: String,
+    content: String,
+    component_type: String,
+    enabled: bool,
+    description: String,
+) -> Result<patcher::CustomLuaScriptItem, String> {
+    let actual_dir = resolve_actual_user_dir(Some(&user_dir))?;
+    patcher::save_custom_lua_script(&actual_dir, &name, &content, &component_type, enabled, &description)
+}
+
+#[tauri::command]
+fn delete_custom_lua_script(user_dir: String, file_name: String) -> Result<(), String> {
+    let actual_dir = resolve_actual_user_dir(Some(&user_dir))?;
+    patcher::delete_custom_lua_script(&actual_dir, &file_name)
+}
+
+#[tauri::command]
+fn export_config_bundle(user_dir: String) -> Result<Option<backup::MigrationBundleResult>, String> {
+    let actual_dir = resolve_actual_user_dir(Some(&user_dir))?;
+    let Some(zip_path) = backup::pick_export_bundle_path()? else {
+        return Ok(None);
+    };
+    let res = backup::export_migration_bundle(&actual_dir, std::path::Path::new(&zip_path))?;
+    Ok(Some(res))
+}
+
+#[tauri::command]
+fn import_config_bundle(user_dir: String) -> Result<Option<backup::MigrationBundleResult>, String> {
+    let actual_dir = resolve_actual_user_dir(Some(&user_dir))?;
+    let Some(zip_path) = backup::pick_import_bundle_path()? else {
+        return Ok(None);
+    };
+    let res = backup::import_migration_bundle(&actual_dir, std::path::Path::new(&zip_path))?;
+    Ok(Some(res))
+}
+
 use tauri::Manager;
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
@@ -522,6 +575,12 @@ pub fn run() {
             install_or_update_schema,
             uninstall_schema_store_item,
             download_and_apply_app_update,
+            validate_custom_lua_script,
+            read_custom_lua_script,
+            save_custom_lua_script,
+            delete_custom_lua_script,
+            export_config_bundle,
+            import_config_bundle,
         ])
         .run(tauri::generate_context!())
         .expect("error while running WeaselTune");
@@ -1420,6 +1479,29 @@ GPT模型\tgpt mo xing\t100
         assert!(!src_dict.exists());
         assert!(!wx_dict_path.exists());
 
+        // 9. 验证卸载万象时清理 wx_pack_*.dict.yaml 与 build/wanxiang* / build/wx_pack_*，且不误删 userdb 与 .gram
+        std::fs::write(temp_dir.join("wx_pack_leftover.dict.yaml"), "name: wx_pack_leftover\n").unwrap();
+        std::fs::create_dir_all(temp_dir.join("build")).unwrap();
+        std::fs::write(temp_dir.join("build/wanxiang.table.bin"), "bin").unwrap();
+        std::fs::write(temp_dir.join("build/wx_pack_leftover.table.bin"), "bin").unwrap();
+        std::fs::write(temp_dir.join("wanxiang-lts-zh-hans.gram"), "gram").unwrap();
+        std::fs::create_dir_all(temp_dir.join("wanxiang.userdb")).unwrap();
+        let mut wx_manifest = schema_store::InstalledSchemaManifest::default();
+        schema_store::uninstall_item_files_internal(u_str, "wanxiang", &mut wx_manifest);
+        assert!(!temp_dir.join("wx_pack_leftover.dict.yaml").exists());
+        assert!(!temp_dir.join("build/wanxiang.table.bin").exists());
+        assert!(!temp_dir.join("build/wx_pack_leftover.table.bin").exists());
+        assert!(temp_dir.join("wanxiang-lts-zh-hans.gram").exists(), "独立语法模型必须保留");
+        assert!(temp_dir.join("wanxiang.userdb").exists(), "用户词频库必须保留");
+
+        // 10. 若 wanxiang.schema.yaml 不存在但残留 wanxiang.custom.yaml，保存配置不得重写残留补丁
+        let _ = std::fs::remove_file(temp_dir.join("wanxiang.schema.yaml"));
+        let _ = std::fs::remove_file(temp_dir.join("wanxiang.custom.yaml"));
+        std::fs::write(temp_dir.join("wanxiang.custom.yaml"), "# orphan\n").unwrap();
+        let cfg3 = patcher::load_unified_config(u_str);
+        patcher::save_unified_config(u_str, cfg3).unwrap();
+        assert_eq!(std::fs::read_to_string(temp_dir.join("wanxiang.custom.yaml")).unwrap(), "# orphan\n");
+
         let _ = std::fs::remove_dir_all(&temp_dir);
     }
 
@@ -1442,5 +1524,178 @@ GPT模型\tgpt mo xing\t100
         assert!(script.contains("set \"PID=4242\""));
         assert!(script.contains("move /Y \"%NEW%\" \"%CUR%\""));
         assert!(script.contains("start \"\" \"%CUR%\""));
+    }
+
+    #[test]
+    fn test_custom_punct_lua_and_grammar_defaults_issue_5() {
+        let temp_dir = std::env::temp_dir().join("weaseltune_test_issue_5");
+        let _ = std::fs::remove_dir_all(&temp_dir);
+        std::fs::create_dir_all(&temp_dir).unwrap();
+        let u_str = temp_dir.to_str().unwrap();
+
+        std::fs::write(
+            temp_dir.join("rime_frost.schema.yaml"),
+            "schema:\n  schema_id: rime_frost\n  name: 白霜拼音\n",
+        )
+        .unwrap();
+
+        // 1. 语法模型推荐长度默认值
+        assert_eq!(patcher::recommended_grammar_lens("wanxiang-lts-zh-hans", true), (6, 2));
+        assert_eq!(patcher::recommended_grammar_lens("wanxiang-lts-zh-hans", false), (6, 3));
+        assert_eq!(patcher::recommended_grammar_lens("qwen14b-zh-hans", true), (5, 2));
+        assert_eq!(patcher::recommended_grammar_lens("qwen14b-zh-hans", false), (5, 2));
+
+        // 2. 创建并保存自定义 Lua 脚本（jt/zt 日期） + 语法校验
+        assert!(patcher::sanitize_lua_script_name("../bad").is_err());
+        assert!(!patcher::validate_lua_script("hello world", "translator").valid);
+        assert!(!patcher::validate_lua_script("local function f()\n  if true then\n    return 1\n", "translator").valid);
+        assert!(!patcher::validate_lua_script("local x = 'unclosed\nreturn x", "translator").valid);
+        assert!(!patcher::validate_lua_script("return 123", "translator").valid);
+        let warn_check = patcher::validate_lua_script("local function f(input, seg) yield(Candidate('d', seg.start, seg._end, 'ok', '')) end\nreturn f\n", "translator");
+        assert!(warn_check.valid);
+        assert!(!warn_check.warnings.is_empty(), "缺少 cand.quality 应给出权重提示");
+        assert!(patcher::save_custom_lua_script(u_str, "bad_lua", "not valid lua {", "translator", true, "").is_err());
+
+        let lua_code = "-- jt/zt date\nlocal M = {}\nfunction M.func(input, seg)\n  local c = Candidate('date', seg.start, seg._end, '2026-12-22', ' 今天')\n  c.quality = 100\n  yield(c)\nend\nreturn M\n";
+        let saved_lua = patcher::save_custom_lua_script(
+            u_str,
+            "jt_zt_date",
+            lua_code,
+            "translator",
+            true,
+            "快捷日期 jt/zt",
+        )
+        .unwrap();
+        assert_eq!(saved_lua.file_name, "jt_zt_date.lua");
+        assert!(temp_dir.join("lua/custom/jt_zt_date.lua").exists());
+        assert_eq!(
+            patcher::read_custom_lua_script(u_str, "jt_zt_date.lua").unwrap(),
+            lua_code
+        );
+
+        // 3. 保存自定义标点 (+ / = 互换、多候选、跳过 `/`) + 自定义 Lua
+        let mut cfg = patcher::load_unified_config(u_str);
+        assert_eq!(cfg.custom_lua_scripts.len(), 1);
+        assert!(cfg.custom_lua_scripts[0].enabled);
+
+        cfg.custom_punct_rules = vec![
+            patcher::CustomPunctRule {
+                key: "=".to_string(),
+                half_shape: "+".to_string(),
+                full_shape: String::new(),
+                enabled: true,
+            },
+            patcher::CustomPunctRule {
+                key: "+".to_string(),
+                half_shape: "=".to_string(),
+                full_shape: String::new(),
+                enabled: true,
+            },
+            patcher::CustomPunctRule {
+                key: "|".to_string(),
+                half_shape: "·|｜".to_string(),
+                full_shape: String::new(),
+                enabled: true,
+            },
+            patcher::CustomPunctRule {
+                key: "/".to_string(),
+                half_shape: "、".to_string(),
+                full_shape: String::new(),
+                enabled: true,
+            },
+        ];
+        patcher::save_unified_config(u_str, cfg).unwrap();
+
+        let default_custom = std::fs::read_to_string(temp_dir.join("default.custom.yaml")).unwrap();
+        assert!(default_custom.contains("\"punctuator/half_shape/+\":"));
+        assert!(default_custom.contains("    \"=\": \"+\""));
+        assert!(default_custom.contains("    \"+\": \"=\""));
+        assert!(default_custom.contains("    \"|\": [\"·\", \"｜\"]"));
+        assert!(default_custom.contains("    \"/\": \"、\""));
+        // 校验生成的 YAML 完全合法
+        patcher::validate_yaml(&default_custom, "default.custom.yaml").unwrap();
+
+        let frost_custom = std::fs::read_to_string(temp_dir.join("rime_frost.custom.yaml")).unwrap();
+        assert!(frost_custom.contains("\"punctuator/half_shape/+\":"));
+        assert!(frost_custom.contains("    \"=\": \"+\""));
+        assert!(frost_custom.contains("\"engine/translators/@before 0\": lua_translator@*custom.jt_zt_date"));
+        patcher::validate_yaml(&frost_custom, "rime_frost.custom.yaml").unwrap();
+
+        // 4. 重新加载后保留全部自定义标点与 Lua 状态（哪怕重新改皮肤部署也不会丢失）
+        let reloaded = patcher::load_unified_config(u_str);
+        assert_eq!(reloaded.custom_punct_rules.len(), 4);
+        assert_eq!(reloaded.custom_lua_scripts.len(), 1);
+        assert!(reloaded.custom_lua_scripts[0].enabled);
+
+        // 4.5 验证备份快照会完整备份并恢复 weaseltune_custom_patches.json 与 lua/custom/*.lua
+        let snap_id = backup::create_snapshot(u_str, Some("test_custom")).unwrap();
+        let snaps = backup::list_snapshots(u_str);
+        let snap = snaps.iter().find(|s| s.id == snap_id).unwrap();
+        assert!(snap.files.contains(&"weaseltune_custom_patches.json".to_string()));
+        assert!(snap.files.contains(&"lua/custom/jt_zt_date.lua".to_string()));
+        let _ = std::fs::remove_file(temp_dir.join("lua/custom/jt_zt_date.lua"));
+        let _ = std::fs::remove_file(temp_dir.join("weaseltune_custom_patches.json"));
+        backup::restore_snapshot(u_str, &snap_id).unwrap();
+        assert!(temp_dir.join("lua/custom/jt_zt_date.lua").exists());
+        assert!(temp_dir.join("weaseltune_custom_patches.json").exists());
+
+        // 5. 删除 Lua 脚本同步移除文件与元数据
+        patcher::delete_custom_lua_script(u_str, "jt_zt_date.lua").unwrap();
+        assert!(!temp_dir.join("lua/custom/jt_zt_date.lua").exists());
+        assert!(patcher::scan_custom_lua_scripts(u_str).is_empty());
+
+        let _ = std::fs::remove_dir_all(&temp_dir);
+    }
+
+    #[test]
+    fn test_migration_bundle_export_import() {
+        let src_dir = std::env::temp_dir().join("weaseltune_test_bundle_src");
+        let dst_dir = std::env::temp_dir().join("weaseltune_test_bundle_dst");
+        let zip_path = std::env::temp_dir().join("weaseltune_test_bundle.zip");
+        let _ = std::fs::remove_dir_all(&src_dir);
+        let _ = std::fs::remove_dir_all(&dst_dir);
+        let _ = std::fs::remove_file(&zip_path);
+
+        // 构造源目录的 1~5 项文件 + 应被排除的其他文件
+        std::fs::create_dir_all(src_dir.join("custom_dicts/wanxiang")).unwrap();
+        std::fs::create_dir_all(src_dir.join("lua/custom")).unwrap();
+        std::fs::write(src_dir.join("weasel.custom.yaml"), "patch:\n  style/horizontal: true\n").unwrap();
+        std::fs::write(src_dir.join("default.custom.yaml"), "patch:\n  menu/page_size: 5\n").unwrap();
+        std::fs::write(src_dir.join("custom_phrase.txt"), "测试\tcs\t1\n").unwrap();
+        std::fs::write(src_dir.join("custom_dicts/my_words.dict.yaml"), "name: my_words\n").unwrap();
+        std::fs::write(src_dir.join("custom_dicts/wanxiang/legacy.dict.yaml"), "ignored\n").unwrap();
+        std::fs::write(src_dir.join("lua/custom/jt_zt.lua"), "return function() end\n").unwrap();
+        std::fs::write(src_dir.join("weaseltune_custom_patches.json"), "{}").unwrap();
+        std::fs::write(src_dir.join("typing_stats.jsonl"), "stats\n").unwrap();
+
+        // 路径白名单与防穿越校验
+        assert!(backup::is_allowed_migration_relpath("weasel.custom.yaml"));
+        assert!(backup::is_allowed_migration_relpath("custom_phrase_flypy.txt"));
+        assert!(backup::is_allowed_migration_relpath("custom_dicts/my_words.dict.yaml"));
+        assert!(backup::is_allowed_migration_relpath("lua/custom/jt_zt.lua"));
+        assert!(backup::is_allowed_migration_relpath("weaseltune_custom_patches.json"));
+        assert!(!backup::is_allowed_migration_relpath("custom_dicts/wanxiang/legacy.dict.yaml"));
+        assert!(!backup::is_allowed_migration_relpath("typing_stats.jsonl"));
+        assert!(!backup::is_allowed_migration_relpath("../evil.custom.yaml"));
+
+        // 导出
+        let exp = backup::export_migration_bundle(src_dir.to_str().unwrap(), &zip_path).unwrap();
+        assert_eq!(exp.file_count, 6);
+
+        // 导入至全新目录
+        let imp = backup::import_migration_bundle(dst_dir.to_str().unwrap(), &zip_path).unwrap();
+        assert_eq!(imp.file_count, 6);
+        assert!(dst_dir.join("weasel.custom.yaml").exists());
+        assert!(dst_dir.join("default.custom.yaml").exists());
+        assert!(dst_dir.join("custom_phrase.txt").exists());
+        assert!(dst_dir.join("custom_dicts/my_words.dict.yaml").exists());
+        assert!(dst_dir.join("lua/custom/jt_zt.lua").exists());
+        assert!(dst_dir.join("weaseltune_custom_patches.json").exists());
+        assert!(!dst_dir.join("custom_dicts/wanxiang/legacy.dict.yaml").exists());
+        assert!(!dst_dir.join("typing_stats.jsonl").exists());
+
+        let _ = std::fs::remove_dir_all(&src_dir);
+        let _ = std::fs::remove_dir_all(&dst_dir);
+        let _ = std::fs::remove_file(&zip_path);
     }
 }

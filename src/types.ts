@@ -219,6 +219,23 @@ export interface SchemaDictMountsInfo {
   is_ice_extended_managed: boolean;
 }
 
+export interface CustomPunctRule {
+  key: string;
+  half_shape: string;
+  full_shape: string;
+  enabled: boolean;
+}
+
+export interface CustomLuaScriptItem {
+  name: string;
+  file_name: string;
+  full_path: string;
+  component_type: 'translator' | 'filter' | 'processor' | 'segmentor' | string;
+  enabled: boolean;
+  description: string;
+  size_kb: number;
+}
+
 export interface UnifiedFullConfig {
   style: WeaselStyleConfig;
   preset_schemes: ColorSchemeItem[];
@@ -229,6 +246,8 @@ export interface UnifiedFullConfig {
   schemas: SchemaItem[];
   dict_files: DictFileInfo[];
   custom_dicts: CustomDictItem[];
+  custom_punct_rules?: CustomPunctRule[];
+  custom_lua_scripts?: CustomLuaScriptItem[];
 }
 
 export interface CustomPhraseItem {

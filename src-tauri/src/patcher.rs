@@ -514,6 +514,849 @@ pub struct SchemaDictMountsInfo {
     pub is_ice_extended_managed: bool,
 }
 
+#[derive(Serialize, Deserialize, Clone, Debug, Default)]
+pub struct CustomPunctRule {
+    pub key: String,
+    #[serde(default)]
+    pub half_shape: String,
+    #[serde(default)]
+    pub full_shape: String,
+    #[serde(default = "default_true")]
+    pub enabled: bool,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, Default)]
+pub struct CustomLuaScriptItem {
+    pub name: String,
+    pub file_name: String,
+    pub full_path: String,
+    #[serde(default = "default_lua_component_type")]
+    pub component_type: String, // "translator" | "filter" | "processor" | "segmentor"
+    #[serde(default = "default_true")]
+    pub enabled: bool,
+    #[serde(default)]
+    pub description: String,
+    #[serde(default)]
+    pub size_kb: f64,
+}
+
+fn default_lua_component_type() -> String {
+    "translator".to_string()
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, Default)]
+struct CustomPatchesMetadata {
+    #[serde(default)]
+    punct_rules: Vec<CustomPunctRule>,
+    #[serde(default)]
+    lua_scripts: std::collections::HashMap<String, CustomLuaMeta>,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, Default)]
+struct CustomLuaMeta {
+    component_type: String,
+    enabled: bool,
+    description: String,
+}
+
+const CUSTOM_PATCHES_META_FILE: &str = "weaseltune_custom_patches.json";
+
+fn load_custom_patches_meta(user_dir: &str) -> CustomPatchesMetadata {
+    let meta_path = Path::new(user_dir).join(CUSTOM_PATCHES_META_FILE);
+    if meta_path.exists() {
+        if let Ok(raw) = fs::read_to_string(&meta_path) {
+            if let Ok(meta) = serde_json::from_str::<CustomPatchesMetadata>(&raw) {
+                return meta;
+            }
+        }
+    }
+    CustomPatchesMetadata::default()
+}
+
+fn save_custom_patches_meta(user_dir: &str, meta: &CustomPatchesMetadata) -> Result<(), String> {
+    let meta_path = Path::new(user_dir).join(CUSTOM_PATCHES_META_FILE);
+    let json = serde_json::to_string_pretty(meta)
+        .map_err(|e| format!("序列化自定义补丁元数据失败: {}", e))?;
+    fs::write(&meta_path, json)
+        .map_err(|e| format!("保存自定义补丁元数据失败: {}", e))?;
+    Ok(())
+}
+
+/// 校验并清理自定义 Lua 脚本名，仅允许 ASCII 字母、数字、下划线、短横线
+pub fn sanitize_lua_script_name(raw: &str) -> Result<String, String> {
+    let stem = raw
+        .trim()
+        .trim_end_matches(".lua")
+        .trim_end_matches(".LUA")
+        .trim();
+    if stem.is_empty() {
+        return Err("脚本名称不能为空".to_string());
+    }
+    if !stem
+        .chars()
+        .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
+    {
+        return Err("脚本名称仅支持英文字母、数字、下划线(_)和短横线(-)".to_string());
+    }
+    if stem.starts_with('.') || stem.contains("..") {
+        return Err("脚本名称不合法".to_string());
+    }
+    Ok(stem.to_string())
+}
+
+fn normalize_lua_component_type(raw: &str) -> String {
+    match raw.trim().to_ascii_lowercase().as_str() {
+        "translator" | "filter" | "processor" | "segmentor" => raw.trim().to_ascii_lowercase(),
+        _ => "translator".to_string(),
+    }
+}
+
+/// 从 Lua 文件开头提取首条注释作为描述
+fn extract_lua_description(path: &Path) -> String {
+    if let Ok(content) = fs::read_to_string(path) {
+        for line in content.lines().take(5) {
+            let trimmed = line.trim();
+            if let Some(rest) = trimmed.strip_prefix("--") {
+                let desc = rest.trim().trim_start_matches('-').trim();
+                if !desc.is_empty() {
+                    return desc.chars().take(80).collect();
+                }
+            } else if !trimmed.is_empty() {
+                break;
+            }
+        }
+    }
+    String::new()
+}
+
+/// 扫描用户目录下 lua/custom/*.lua 与挂载状态
+pub fn scan_custom_lua_scripts(user_dir: &str) -> Vec<CustomLuaScriptItem> {
+    let u_path = Path::new(user_dir);
+    let custom_lua_dir = u_path.join("lua").join("custom");
+    let meta = load_custom_patches_meta(user_dir);
+    let mut items = Vec::new();
+
+    if custom_lua_dir.exists() {
+        if let Ok(entries) = fs::read_dir(&custom_lua_dir) {
+            for entry in entries.flatten() {
+                let path = entry.path();
+                if !path.is_file() {
+                    continue;
+                }
+                let fname = path
+                    .file_name()
+                    .and_then(|f| f.to_str())
+                    .unwrap_or_default();
+                if !fname.to_ascii_lowercase().ends_with(".lua") {
+                    continue;
+                }
+                let stem = fname[..fname.len() - 4].to_string();
+                let size_kb = entry
+                    .metadata()
+                    .map(|m| ((m.len() as f64) / 1024.0 * 10.0).round() / 10.0)
+                    .unwrap_or(0.0);
+
+                let (component_type, enabled, description) = if let Some(m) = meta.lua_scripts.get(&stem) {
+                    let desc = if m.description.trim().is_empty() {
+                        extract_lua_description(&path)
+                    } else {
+                        m.description.clone()
+                    };
+                    (normalize_lua_component_type(&m.component_type), m.enabled, desc)
+                } else {
+                    ("translator".to_string(), false, extract_lua_description(&path))
+                };
+
+                items.push(CustomLuaScriptItem {
+                    name: stem,
+                    file_name: fname.to_string(),
+                    full_path: path.to_string_lossy().to_string(),
+                    component_type,
+                    enabled,
+                    description,
+                    size_kb,
+                });
+            }
+        }
+    }
+
+    items.sort_by(|a, b| a.name.cmp(&b.name));
+    items
+}
+
+pub fn read_custom_lua_script(user_dir: &str, file_name: &str) -> Result<String, String> {
+    let stem = sanitize_lua_script_name(file_name)?;
+    let path = Path::new(user_dir)
+        .join("lua")
+        .join("custom")
+        .join(format!("{}.lua", stem));
+    fs::read_to_string(&path).map_err(|e| format!("读取 Lua 脚本失败: {}", e))
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, Default)]
+pub struct LuaValidationResult {
+    pub valid: bool,
+    pub errors: Vec<String>,
+    pub warnings: Vec<String>,
+}
+
+/// 词法级校验 Lua 脚本语法与 Rime 组件规范（无需依赖外部 lua 解释器）
+pub fn validate_lua_script(content: &str, component_type: &str) -> LuaValidationResult {
+    let mut errors: Vec<String> = Vec::new();
+    let mut warnings: Vec<String> = Vec::new();
+
+    if content.trim().is_empty() {
+        errors.push("脚本内容不能为空".to_string());
+        return LuaValidationResult {
+            valid: false,
+            errors,
+            warnings,
+        };
+    }
+
+    let bytes = content.as_bytes();
+    let len = bytes.len();
+    let mut i = 0usize;
+    let mut line = 1usize;
+
+    // 分隔符栈：(closing_char, open_line)
+    let mut delim_stack: Vec<(u8, usize)> = Vec::new();
+    // 块关键字栈：("end" | "until", keyword_name, open_line)
+    let mut block_stack: Vec<(&'static str, &'static str, usize)> = Vec::new();
+    // 当处于 `for` 或 `while` 头部时，紧随其后的 `do` 不额外压入新块
+    let mut pending_loop_do = false;
+    // 代码 token 序列（不含注释与空白，字符串用占位符 "<STR>" 表示）
+    let mut code_tokens: Vec<(String, usize, usize)> = Vec::new(); // (tok, line, block_depth)
+
+    // 匹配 Lua 长括号 `[=*[`，返回等号数量
+    let match_long_open = |pos: usize| -> Option<(usize, usize)> {
+        if pos >= len || bytes[pos] != b'[' {
+            return None;
+        }
+        let mut j = pos + 1;
+        while j < len && bytes[j] == b'=' {
+            j += 1;
+        }
+        if j < len && bytes[j] == b'[' {
+            Some((j - pos - 1, j + 1))
+        } else {
+            None
+        }
+    };
+
+    while i < len {
+        let b = bytes[i];
+        if b == b'\n' {
+            line += 1;
+            i += 1;
+            continue;
+        }
+        if b == b' ' || b == b'\t' || b == b'\r' {
+            i += 1;
+            continue;
+        }
+
+        // 注释 `--` 或长注释 `--[=*[...]=*]`
+        if b == b'-' && i + 1 < len && bytes[i + 1] == b'-' {
+            if let Some((eq_count, body_start)) = match_long_open(i + 2) {
+                let start_line = line;
+                let close_pat = format!("]{}]", "=".repeat(eq_count));
+                let close_bytes = close_pat.as_bytes();
+                let mut j = body_start;
+                let mut found = false;
+                while j + close_bytes.len() <= len {
+                    if bytes[j] == b'\n' {
+                        line += 1;
+                    }
+                    if &bytes[j..j + close_bytes.len()] == close_bytes {
+                        i = j + close_bytes.len();
+                        found = true;
+                        break;
+                    }
+                    j += 1;
+                }
+                if !found {
+                    errors.push(format!("第 {} 行：多行注释未闭合（缺少 {}）", start_line, close_pat));
+                    break;
+                }
+            } else {
+                while i < len && bytes[i] != b'\n' {
+                    i += 1;
+                }
+            }
+            continue;
+        }
+
+        // 长字符串 `[=*[...]=*]`
+        if b == b'[' {
+            if let Some((eq_count, body_start)) = match_long_open(i) {
+                let start_line = line;
+                let close_pat = format!("]{}]", "=".repeat(eq_count));
+                let close_bytes = close_pat.as_bytes();
+                let mut j = body_start;
+                let mut found = false;
+                while j + close_bytes.len() <= len {
+                    if bytes[j] == b'\n' {
+                        line += 1;
+                    }
+                    if &bytes[j..j + close_bytes.len()] == close_bytes {
+                        i = j + close_bytes.len();
+                        found = true;
+                        break;
+                    }
+                    j += 1;
+                }
+                if !found {
+                    errors.push(format!("第 {} 行：多行字符串未闭合（缺少 {}）", start_line, close_pat));
+                    break;
+                }
+                code_tokens.push(("<STR>".to_string(), start_line, block_stack.len()));
+                continue;
+            }
+        }
+
+        // 单/双引号字符串
+        if b == b'\'' || b == b'"' {
+            let quote = b;
+            let start_line = line;
+            i += 1;
+            let mut closed = false;
+            while i < len {
+                let c = bytes[i];
+                if c == b'\\' {
+                    if i + 1 < len && bytes[i + 1] == b'\n' {
+                        line += 1;
+                    }
+                    i += 2;
+                    continue;
+                }
+                if c == quote {
+                    i += 1;
+                    closed = true;
+                    break;
+                }
+                if c == b'\n' {
+                    line += 1;
+                    break;
+                }
+                i += 1;
+            }
+            if !closed {
+                errors.push(format!(
+                    "第 {} 行：字符串未闭合（缺少配对的 {}）",
+                    start_line, quote as char
+                ));
+                if i >= len {
+                    break;
+                }
+            }
+            code_tokens.push(("<STR>".to_string(), start_line, block_stack.len()));
+            continue;
+        }
+
+        // 括号配对检查
+        if b == b'(' || b == b'{' || b == b'[' {
+            let close = match b {
+                b'(' => b')',
+                b'{' => b'}',
+                _ => b']',
+            };
+            delim_stack.push((close, line));
+            code_tokens.push(((b as char).to_string(), line, block_stack.len()));
+            i += 1;
+            continue;
+        }
+        if b == b')' || b == b'}' || b == b']' {
+            match delim_stack.pop() {
+                Some((expected, open_line)) if expected == b => {
+                    let _ = open_line;
+                }
+                Some((expected, open_line)) => {
+                    errors.push(format!(
+                        "第 {} 行：括号不匹配，遇到 '{}' 但第 {} 行期待 '{}'",
+                        line, b as char, open_line, expected as char
+                    ));
+                }
+                None => {
+                    errors.push(format!("第 {} 行：多余的闭合括号 '{}'", line, b as char));
+                }
+            }
+            code_tokens.push(((b as char).to_string(), line, block_stack.len()));
+            i += 1;
+            continue;
+        }
+
+        // 标识符与关键字
+        if b.is_ascii_alphabetic() || b == b'_' {
+            let start = i;
+            let start_line = line;
+            while i < len && (bytes[i].is_ascii_alphanumeric() || bytes[i] == b'_') {
+                i += 1;
+            }
+            let word = &content[start..i];
+            let prev_is_dot = code_tokens
+                .last()
+                .map(|(t, _, _)| t == "." || t == ":")
+                .unwrap_or(false);
+
+            if !prev_is_dot {
+                match word {
+                    "function" => block_stack.push(("end", "function", start_line)),
+                    "if" => block_stack.push(("end", "if", start_line)),
+                    "for" => {
+                        block_stack.push(("end", "for", start_line));
+                        pending_loop_do = true;
+                    }
+                    "while" => {
+                        block_stack.push(("end", "while", start_line));
+                        pending_loop_do = true;
+                    }
+                    "repeat" => block_stack.push(("until", "repeat", start_line)),
+                    "do" => {
+                        if pending_loop_do {
+                            pending_loop_do = false;
+                        } else {
+                            block_stack.push(("end", "do", start_line));
+                        }
+                    }
+                    "end" => match block_stack.pop() {
+                        Some(("end", _, _)) => {}
+                        Some((closer, kw, open_line)) => {
+                            errors.push(format!(
+                                "第 {} 行：遇到多余的 'end'（第 {} 行的 '{}' 应使用 '{}' 闭合）",
+                                start_line, open_line, kw, closer
+                            ));
+                        }
+                        None => {
+                            errors.push(format!("第 {} 行：多余的 'end'，没有对应的块起始关键字", start_line));
+                        }
+                    },
+                    "until" => match block_stack.pop() {
+                        Some(("until", _, _)) => {}
+                        Some((closer, kw, open_line)) => {
+                            errors.push(format!(
+                                "第 {} 行：遇到 'until'，但第 {} 行的 '{}' 应使用 '{}' 闭合",
+                                start_line, open_line, kw, closer
+                            ));
+                        }
+                        None => {
+                            errors.push(format!("第 {} 行：多余的 'until'，没有对应的 'repeat'", start_line));
+                        }
+                    },
+                    _ => {}
+                }
+            }
+
+            code_tokens.push((word.to_string(), start_line, block_stack.len()));
+            continue;
+        }
+
+        // 数字字面量
+        if b.is_ascii_digit() {
+            let start = i;
+            let start_line = line;
+            while i < len && (bytes[i].is_ascii_alphanumeric() || bytes[i] == b'.') {
+                i += 1;
+            }
+            code_tokens.push((content[start..i].to_string(), start_line, block_stack.len()));
+            continue;
+        }
+
+        // 其他单字符/符号
+        let ch = content[i..].chars().next().unwrap();
+        let ch_len = ch.len_utf8();
+        if !ch.is_ascii() {
+            errors.push(format!(
+                "第 {} 行：代码区出现非法非 ASCII 字符 '{}'（中文内容请放在引号字符串或 -- 注释中）",
+                line, ch
+            ));
+            if errors.len() >= 8 {
+                break;
+            }
+        } else {
+            code_tokens.push((ch.to_string(), line, block_stack.len()));
+        }
+        i += ch_len;
+    }
+
+    for (expected, open_line) in delim_stack.iter().rev() {
+        errors.push(format!("第 {} 行：括号未闭合（缺少 '{}'）", open_line, *expected as char));
+    }
+    for (closer, kw, open_line) in block_stack.iter().rev() {
+        errors.push(format!(
+            "第 {} 行：'{}' 代码块未闭合（缺少 '{}'）",
+            open_line, kw, closer
+        ));
+    }
+
+    // Rime Lua 组件入口规范检查（必须包含顶层 return）
+    let top_return_idx = code_tokens
+        .iter()
+        .rposition(|(tok, _, depth)| tok == "return" && *depth == 0);
+    match top_return_idx {
+        None => {
+            errors.push("缺少顶层 `return` 返回值：Rime 自定义 Lua 必须返回函数或模块表（如 `return M` 或 `return translator`）".to_string());
+        }
+        Some(idx) => {
+            match code_tokens.get(idx + 1).map(|(t, _, _)| t.as_str()) {
+                None => {
+                    errors.push("顶层 `return` 后缺少要返回的函数或模块表".to_string());
+                }
+                Some("<STR>") | Some("nil") | Some("true") | Some("false") => {
+                    errors.push("顶层 `return` 不能返回字符串/布尔/nil 字面量，必须返回函数或模块表".to_string());
+                }
+                Some(next) if next.chars().next().map(|c| c.is_ascii_digit()).unwrap_or(false) => {
+                    errors.push("顶层 `return` 不能返回数字字面量，必须返回函数或模块表".to_string());
+                }
+                _ => {}
+            }
+        }
+    }
+
+    // 友好提示（不阻止保存）
+    let comp = normalize_lua_component_type(component_type);
+    if comp == "translator" {
+        if !content.contains("yield") || !content.contains("Candidate") {
+            warnings.push("未检测到 `Candidate` / `yield` 调用，该翻译器可能不会产出候选词。".to_string());
+        } else if !content.contains(".quality") {
+            warnings.push("建议为候选词设置 `cand.quality = 100`，否则在雾凇/万象等方案下可能被排到候选列表末尾。".to_string());
+        }
+    } else if comp == "filter" && !content.contains("yield") {
+        warnings.push("未检测到 `yield` 调用，Filter 必须遍历并 yield 候选词否则会清空全部候选。".to_string());
+    }
+
+    errors.truncate(10);
+    LuaValidationResult {
+        valid: errors.is_empty(),
+        errors,
+        warnings,
+    }
+}
+
+pub fn save_custom_lua_script(
+    user_dir: &str,
+    name: &str,
+    content: &str,
+    component_type: &str,
+    enabled: bool,
+    description: &str,
+) -> Result<CustomLuaScriptItem, String> {
+    let stem = sanitize_lua_script_name(name)?;
+    let comp = normalize_lua_component_type(component_type);
+
+    // 强制执行语法与组件规范校验，拒绝保存并挂载无效脚本
+    let check = validate_lua_script(content, &comp);
+    if !check.valid {
+        return Err(format!("Lua 语法校验未通过：\n{}", check.errors.join("\n")));
+    }
+
+    let custom_lua_dir = Path::new(user_dir).join("lua").join("custom");
+    fs::create_dir_all(&custom_lua_dir)
+        .map_err(|e| format!("创建 lua/custom 目录失败: {}", e))?;
+
+    let file_name = format!("{}.lua", stem);
+    let target_path = custom_lua_dir.join(&file_name);
+    fs::write(&target_path, content)
+        .map_err(|e| format!("写入 Lua 脚本失败: {}", e))?;
+
+    let size_kb = fs::metadata(&target_path)
+        .map(|m| ((m.len() as f64) / 1024.0 * 10.0).round() / 10.0)
+        .unwrap_or(0.0);
+    let final_desc = if description.trim().is_empty() {
+        extract_lua_description(&target_path)
+    } else {
+        description.trim().to_string()
+    };
+
+    let mut meta = load_custom_patches_meta(user_dir);
+    meta.lua_scripts.insert(
+        stem.clone(),
+        CustomLuaMeta {
+            component_type: comp.clone(),
+            enabled,
+            description: final_desc.clone(),
+        },
+    );
+    save_custom_patches_meta(user_dir, &meta)?;
+
+    Ok(CustomLuaScriptItem {
+        name: stem,
+        file_name,
+        full_path: target_path.to_string_lossy().to_string(),
+        component_type: comp,
+        enabled,
+        description: final_desc,
+        size_kb,
+    })
+}
+
+pub fn delete_custom_lua_script(user_dir: &str, file_name: &str) -> Result<(), String> {
+    let stem = sanitize_lua_script_name(file_name)?;
+    let target_path = Path::new(user_dir)
+        .join("lua")
+        .join("custom")
+        .join(format!("{}.lua", stem));
+    if target_path.exists() {
+        fs::remove_file(&target_path).map_err(|e| format!("删除 Lua 脚本失败: {}", e))?;
+    }
+    let mut meta = load_custom_patches_meta(user_dir);
+    meta.lua_scripts.remove(&stem);
+    let _ = save_custom_patches_meta(user_dir, &meta);
+    Ok(())
+}
+
+/// 从元数据和 default.custom.yaml 读取自定义标点映射规则
+fn load_custom_punct_rules(user_dir: &str) -> Vec<CustomPunctRule> {
+    let meta = load_custom_patches_meta(user_dir);
+    if !meta.punct_rules.is_empty() {
+        return meta.punct_rules;
+    }
+
+    // 兜底：若用户已在 default.custom.yaml 中手动编写了 punctuator/half_shape/+ 或 full_shape/+
+    let mut map: std::collections::BTreeMap<String, CustomPunctRule> =
+        std::collections::BTreeMap::new();
+    let default_custom = Path::new(user_dir).join("default.custom.yaml");
+    if default_custom.exists() {
+        if let Ok(content) = fs::read_to_string(&default_custom) {
+            if let Ok(val) = serde_yaml::from_str::<serde_yaml::Value>(&content) {
+                if let Some(patch) = val.get("patch").and_then(|p| p.as_mapping()) {
+                    for (k, v) in patch {
+                        let Some(key_str) = k.as_str() else { continue };
+                        if key_str == "punctuator/half_shape/+" || key_str == "punctuator/full_shape/+" {
+                            let is_half = key_str.contains("half_shape");
+                            if let Some(sub) = v.as_mapping() {
+                                for (tk, tv) in sub {
+                                    let Some(trigger) = tk.as_str() else { continue };
+                                    if trigger.is_empty() {
+                                        continue;
+                                    }
+                                    let rendered = if let Some(s) = tv.as_str() {
+                                        s.to_string()
+                                    } else if let Some(seq) = tv.as_sequence() {
+                                        seq.iter()
+                                            .filter_map(|item| item.as_str())
+                                            .collect::<Vec<_>>()
+                                            .join("|")
+                                    } else {
+                                        continue;
+                                    };
+                                    let entry = map.entry(trigger.to_string()).or_insert_with(|| CustomPunctRule {
+                                        key: trigger.to_string(),
+                                        half_shape: String::new(),
+                                        full_shape: String::new(),
+                                        enabled: true,
+                                    });
+                                    if is_half {
+                                        entry.half_shape = rendered;
+                                    } else {
+                                        entry.full_shape = rendered;
+                                    }
+                                }
+                            }
+                            continue;
+                        }
+                        let (is_half, trigger) = if let Some(t) = key_str.strip_prefix("punctuator/half_shape/") {
+                            (true, t)
+                        } else if let Some(t) = key_str.strip_prefix("punctuator/full_shape/") {
+                            (false, t)
+                        } else {
+                            continue;
+                        };
+                        if trigger.is_empty() {
+                            continue;
+                        }
+                        let rendered = if let Some(s) = v.as_str() {
+                            s.to_string()
+                        } else if let Some(seq) = v.as_sequence() {
+                            seq.iter()
+                                .filter_map(|item| item.as_str())
+                                .collect::<Vec<_>>()
+                                .join("|")
+                        } else {
+                            continue;
+                        };
+                        let entry = map.entry(trigger.to_string()).or_insert_with(|| CustomPunctRule {
+                            key: trigger.to_string(),
+                            half_shape: String::new(),
+                            full_shape: String::new(),
+                            enabled: true,
+                        });
+                        if is_half {
+                            entry.half_shape = rendered;
+                        } else {
+                            entry.full_shape = rendered;
+                        }
+                    }
+                }
+            }
+        }
+    }
+    map.into_values().collect()
+}
+
+/// 渲染单个 Rime 标点映射 YAML 值（支持单字符串或 `|` 分隔的多候选数组）
+fn format_punct_yaml_value(raw: &str) -> String {
+    let trimmed = raw.trim();
+    if trimmed.contains('|') && trimmed.len() > 1 {
+        let items: Vec<String> = trimmed
+            .split('|')
+            .map(|s| s.trim())
+            .filter(|s| !s.is_empty())
+            .map(|s| format!("\"{}\"", yaml_escape_str(s)))
+            .collect();
+        if items.len() > 1 {
+            return format!("[{}]", items.join(", "));
+        }
+        if let Some(only) = items.first() {
+            return only.clone();
+        }
+    }
+    format!("\"{}\"", yaml_escape_str(trimmed))
+}
+
+/// 生成自定义标点映射 patch YAML 片段
+/// 使用 Rime 原生映射合并语法 `"punctuator/half_shape/+"`，避免 `=`、`+`、`/` 等特殊字符被 librime 当作 patch 路径操作符导致整个 half_shape 被覆盖
+pub fn build_custom_punct_yaml_block(rules: &[CustomPunctRule]) -> String {
+    let mut half_map: std::collections::BTreeMap<String, String> = std::collections::BTreeMap::new();
+    let mut full_map: std::collections::BTreeMap<String, String> = std::collections::BTreeMap::new();
+
+    for rule in rules {
+        if !rule.enabled {
+            continue;
+        }
+        let k = rule.key.trim();
+        if k.is_empty() {
+            continue;
+        }
+        if !rule.half_shape.trim().is_empty() {
+            half_map.insert(k.to_string(), rule.half_shape.trim().to_string());
+        }
+        if !rule.full_shape.trim().is_empty() {
+            full_map.insert(k.to_string(), rule.full_shape.trim().to_string());
+        }
+    }
+
+    if half_map.is_empty() && full_map.is_empty() {
+        return String::new();
+    }
+
+    let mut out = String::from("\n  # 自定义标点映射补丁 (WeaselTune)\n");
+    if !half_map.is_empty() {
+        out.push_str("  \"punctuator/half_shape/+\":\n");
+        for (k, v) in &half_map {
+            out.push_str(&format!(
+                "    \"{}\": {}\n",
+                yaml_escape_str(k),
+                format_punct_yaml_value(v)
+            ));
+        }
+    }
+    if !full_map.is_empty() {
+        out.push_str("  \"punctuator/full_shape/+\":\n");
+        for (k, v) in &full_map {
+            out.push_str(&format!(
+                "    \"{}\": {}\n",
+                yaml_escape_str(k),
+                format_punct_yaml_value(v)
+            ));
+        }
+    }
+    out
+}
+
+/// 生成自定义 Lua 脚本挂载 patch YAML 片段（脚本位于 lua/custom/<name>.lua）
+pub fn build_custom_lua_yaml_block(scripts: &[CustomLuaScriptItem]) -> String {
+    let mut translators = Vec::new();
+    let mut filters = Vec::new();
+    let mut processors = Vec::new();
+    let mut segmentors = Vec::new();
+
+    for s in scripts {
+        if !s.enabled {
+            continue;
+        }
+        let Ok(stem) = sanitize_lua_script_name(&s.name) else {
+            continue;
+        };
+        let comp = normalize_lua_component_type(&s.component_type);
+        // 部署前二次校验脚本文件，防止手动放入 lua/custom/ 的非法脚本被挂载导致输入法异常
+        if !s.full_path.trim().is_empty() {
+            if let Ok(code) = fs::read_to_string(&s.full_path) {
+                if !validate_lua_script(&code, &comp).valid {
+                    continue;
+                }
+            }
+        }
+        match comp.as_str() {
+            "filter" => {
+                let entry = format!("lua_filter@*custom.{}", stem);
+                if !filters.contains(&entry) {
+                    filters.push(entry);
+                }
+            }
+            "processor" => {
+                let entry = format!("lua_processor@*custom.{}", stem);
+                if !processors.contains(&entry) {
+                    processors.push(entry);
+                }
+            }
+            "segmentor" => {
+                let entry = format!("lua_segmentor@*custom.{}", stem);
+                if !segmentors.contains(&entry) {
+                    segmentors.push(entry);
+                }
+            }
+            _ => {
+                let entry = format!("lua_translator@*custom.{}", stem);
+                if !translators.contains(&entry) {
+                    translators.push(entry);
+                }
+            }
+        }
+    }
+
+    if translators.is_empty() && filters.is_empty() && processors.is_empty() && segmentors.is_empty() {
+        return String::new();
+    }
+
+    let mut out = String::from("\n  # 自定义 Lua 脚本挂载补丁 (lua/custom/)\n");
+    if !processors.is_empty() {
+        out.push_str("  \"engine/processors/+\":\n");
+        for e in processors {
+            out.push_str(&format!("    - {}\n", e));
+        }
+    }
+    if !segmentors.is_empty() {
+        out.push_str("  \"engine/segmentors/+\":\n");
+        for e in segmentors {
+            out.push_str(&format!("    - {}\n", e));
+        }
+    }
+    if !translators.is_empty() {
+        // 将自定义 translator 插到引擎最前（@before 0），避免被主拼音/英文/自定义短语翻译器压到后面
+        for (idx, e) in translators.iter().enumerate() {
+            out.push_str(&format!("  \"engine/translators/@before {}\": {}\n", idx, e));
+        }
+    }
+    if !filters.is_empty() {
+        out.push_str("  \"engine/filters/+\":\n");
+        for e in filters {
+            out.push_str(&format!("    - {}\n", e));
+        }
+    }
+    out
+}
+
+/// 根据语法模型与当前方案计算推荐搭配长度 (max, min)
+pub fn recommended_grammar_lens(model: &str, is_wanxiang_schema: bool) -> (u32, u32) {
+    let is_wx_model = model.to_lowercase().contains("wanxiang");
+    if is_wx_model {
+        (6, if is_wanxiang_schema { 2 } else { 3 })
+    } else {
+        (5, 2)
+    }
+}
+
 #[derive(Serialize, Deserialize, Clone, Debug)]
 pub struct UnifiedFullConfig {
     pub style: WeaselStyleConfig,
@@ -525,6 +1368,10 @@ pub struct UnifiedFullConfig {
     pub schemas: Vec<SchemaItem>,
     pub dict_files: Vec<DictFileInfo>,
     pub custom_dicts: Vec<CustomDictItem>,
+    #[serde(default)]
+    pub custom_punct_rules: Vec<CustomPunctRule>,
+    #[serde(default)]
+    pub custom_lua_scripts: Vec<CustomLuaScriptItem>,
 }
 
 pub fn parse_weasel_color(val: &serde_yaml::Value, color_format: &str) -> Option<String> {
@@ -2382,10 +3229,11 @@ pub fn scan_custom_dicts(user_dir: &str) -> Vec<CustomDictItem> {
         }
     }
 
-    // 同时读取万象方案 *.custom.yaml 中的 translator/packs 挂载列表
+    // 同时读取本地实际存在的万象方案 *.custom.yaml 中的 translator/packs 挂载列表
     for wx_id in &["wanxiang", "wanxiang_pinyin", "wanxiang_t9", "wanxiang_t9i", "wanxiang_lite", "wanxiang_pro", "wanxiang_pure"] {
+        let wx_schema = u_path.join(format!("{}.schema.yaml", wx_id));
         let wx_custom = u_path.join(format!("{}.custom.yaml", wx_id));
-        if wx_custom.exists() {
+        if wx_schema.exists() && wx_custom.exists() {
             if let Ok(content) = fs::read_to_string(&wx_custom) {
                 if let Ok(val) = serde_yaml::from_str::<serde_yaml::Value>(&content) {
                     if let Some(packs) = val
@@ -3506,11 +4354,23 @@ pub fn get_schema_toggles_and_fuzzy(user_dir: &str, schema_id: &str) -> SchemaSt
         }
     }
 
-    // 若未显式配置语言模型名称但目录下检测到了 .gram 模型，预填默认模型
+    // 若未显式配置语言模型名称但目录下检测到了 .gram 模型，预填默认模型及推荐搭配长度
+    let is_wx_target_schema = schema_id.to_lowercase().contains("wanxiang");
     if toggles.grammar_model.is_empty() {
         let scanned_models = crate::detector::scan_grammar_models(&u_path);
         if let Some(first) = scanned_models.first() {
             toggles.grammar_model = first.name.clone();
+            let (rec_max, rec_min) = recommended_grammar_lens(&toggles.grammar_model, is_wx_target_schema);
+            toggles.grammar_collocation_max_length = rec_max;
+            toggles.grammar_collocation_min_length = rec_min;
+        }
+    } else if toggles.grammar_collocation_max_length == 0 || toggles.grammar_collocation_min_length == 0 {
+        let (rec_max, rec_min) = recommended_grammar_lens(&toggles.grammar_model, is_wx_target_schema);
+        if toggles.grammar_collocation_max_length == 0 {
+            toggles.grammar_collocation_max_length = rec_max;
+        }
+        if toggles.grammar_collocation_min_length == 0 {
+            toggles.grammar_collocation_min_length = rec_min;
         }
     }
 
@@ -4091,18 +4951,33 @@ pub fn load_unified_config(user_dir: &str) -> UnifiedFullConfig {
     }
     rime_ice_toggles.enable_typing_stats = lua_file.exists() && stats_patch_detected;
 
-    // 若使用的是万象模型（如 wanxiang-lts-zh-hans），自动对齐官方配方的最佳搭配长度实践
-    if rime_ice_toggles.grammar_model.to_lowercase().contains("wanxiang") {
-        if rime_ice_toggles.grammar_collocation_min_length < 3 {
-            rime_ice_toggles.grammar_collocation_min_length = 3;
-        }
+    // 根据当前主力方案与所选语法模型自动补齐推荐搭配长度（仅在未显式配置或为 0 时回填，避免覆盖万象官方 6/2）
+    let primary_is_wanxiang = schemas
+        .iter()
+        .find(|s| s.enabled && s.id != "radical_pinyin" && s.id != "wanxiang_reverse")
+        .map(|s| s.id.to_lowercase().contains("wanxiang"))
+        .unwrap_or(false);
+    if !rime_ice_toggles.grammar_model.is_empty() {
+        let (rec_max, rec_min) = recommended_grammar_lens(&rime_ice_toggles.grammar_model, primary_is_wanxiang);
         if rime_ice_toggles.grammar_collocation_max_length == 0 {
-            rime_ice_toggles.grammar_collocation_max_length = 6;
+            rime_ice_toggles.grammar_collocation_max_length = rec_max;
+        }
+        if rime_ice_toggles.grammar_collocation_min_length == 0 {
+            rime_ice_toggles.grammar_collocation_min_length = rec_min;
+        }
+        // 非万象方案搭配万象模型时，若历史配置误存 min<3 则提示对齐社区最佳 3
+        if !primary_is_wanxiang
+            && rime_ice_toggles.grammar_model.to_lowercase().contains("wanxiang")
+            && rime_ice_toggles.grammar_collocation_min_length < 3
+        {
+            rime_ice_toggles.grammar_collocation_min_length = 3;
         }
     }
 
     let dict_files = scan_installed_dicts(user_dir);
     let custom_dicts = scan_custom_dicts(user_dir);
+    let custom_punct_rules = load_custom_punct_rules(user_dir);
+    let custom_lua_scripts = scan_custom_lua_scripts(user_dir);
 
     UnifiedFullConfig {
         style,
@@ -4114,6 +4989,8 @@ pub fn load_unified_config(user_dir: &str) -> UnifiedFullConfig {
         schemas,
         dict_files,
         custom_dicts,
+        custom_punct_rules,
+        custom_lua_scripts,
     }
 }
 
@@ -4258,6 +5135,29 @@ pub fn save_unified_config(user_dir: &str, config: UnifiedFullConfig) -> Result<
     fs::write(u_path.join("weasel.custom.yaml"), weasel_yaml)
         .map_err(|e| format!("写入 weasel.custom.yaml 失败: {}", e))?;
 
+    // 持久化自定义标点映射与自定义 Lua 挂载元数据，避免保存部署时丢失停用项或组件类型
+    {
+        let mut meta = load_custom_patches_meta(user_dir);
+        meta.punct_rules = config.custom_punct_rules.clone();
+        meta.lua_scripts.clear();
+        for s in &config.custom_lua_scripts {
+            if let Ok(stem) = sanitize_lua_script_name(&s.name) {
+                meta.lua_scripts.insert(
+                    stem,
+                    CustomLuaMeta {
+                        component_type: normalize_lua_component_type(&s.component_type),
+                        enabled: s.enabled,
+                        description: s.description.clone(),
+                    },
+                );
+            }
+        }
+        let _ = save_custom_patches_meta(user_dir, &meta);
+    }
+
+    let custom_punct_yaml_block = build_custom_punct_yaml_block(&config.custom_punct_rules);
+    let custom_lua_yaml_block = build_custom_lua_yaml_block(&config.custom_lua_scripts);
+
     // 2. 保存 default.custom.yaml (输入方案与中英按键)
     let mut default_yaml = String::new();
     default_yaml.push_str("# WeaselTune 生成的全局输入行为补丁\n");
@@ -4299,6 +5199,7 @@ pub fn save_unified_config(user_dir: &str, config: UnifiedFullConfig) -> Result<
     default_yaml.push_str(&format!("  \"switches/@name/traditionalization/reset\": {}\n", if config.rime_ice_toggles.traditionalization { 1 } else { 0 }));
     default_yaml.push_str(&format!("  \"switches/@name/full_shape/reset\": {}\n", if config.rime_ice_toggles.full_shape { 1 } else { 0 }));
     default_yaml.push_str(&format!("  \"switches/@name/ascii_punct/reset\": {}\n", if config.rime_ice_toggles.ascii_punct { 1 } else { 0 }));
+    default_yaml.push_str(&custom_punct_yaml_block);
 
     validate_yaml(&default_yaml, "default.custom.yaml")?;
     fs::write(u_path.join("default.custom.yaml"), default_yaml)
@@ -4584,7 +5485,9 @@ pub fn save_unified_config(user_dir: &str, config: UnifiedFullConfig) -> Result<
         }
 
         ice_yaml.push_str(&page_keys_yaml_block);
+        ice_yaml.push_str(&custom_punct_yaml_block);
         ice_yaml.push_str(stats_filter_block);
+        ice_yaml.push_str(&custom_lua_yaml_block);
         append_sorting_and_pin_patch(&mut ice_yaml, &config.rime_ice_toggles, !is_dp, true);
 
         if has_custom_dicts {
@@ -4683,7 +5586,9 @@ pub fn save_unified_config(user_dir: &str, config: UnifiedFullConfig) -> Result<
                 frost_yaml.push_str(&fuzzy_yaml_block);
             }
             frost_yaml.push_str(&page_keys_yaml_block);
+            frost_yaml.push_str(&custom_punct_yaml_block);
             frost_yaml.push_str(stats_filter_block);
+            frost_yaml.push_str(&custom_lua_yaml_block);
             append_sorting_and_pin_patch(&mut frost_yaml, &config.rime_ice_toggles, false, false);
 
             // 白霜拼音 Octagram 上下文语言模型补丁
@@ -4775,7 +5680,9 @@ pub fn save_unified_config(user_dir: &str, config: UnifiedFullConfig) -> Result<
                 mint_yaml.push_str(&fuzzy_yaml_block);
             }
             mint_yaml.push_str(&page_keys_yaml_block);
+            mint_yaml.push_str(&custom_punct_yaml_block);
             mint_yaml.push_str(stats_filter_block);
+            mint_yaml.push_str(&custom_lua_yaml_block);
             append_sorting_and_pin_patch(&mut mint_yaml, &config.rime_ice_toggles, false, false);
 
             // 薄荷拼音 Octagram 上下文语言模型补丁
@@ -4814,12 +5721,11 @@ pub fn save_unified_config(user_dir: &str, config: UnifiedFullConfig) -> Result<
         }
     }
 
-    // D. 万象拼音 (wanxiang 及变体)
+    // D. 万象拼音 (wanxiang 及变体)：仅在对应 .schema.yaml 存在或已启用时生成补丁，避免旧残留 .custom.yaml 被反复重写
     let wx_ids = ["wanxiang", "wanxiang_pinyin", "wanxiang_t9", "wanxiang_t9i", "wanxiang_lite", "wanxiang_pro", "wanxiang_pure"];
     let any_wx_present = wx_ids.iter().any(|wx_id| {
         u_path.join(format!("{}.schema.yaml", wx_id)).exists()
-            || u_path.join(format!("{}.custom.yaml", wx_id)).exists()
-            || config.schemas.iter().any(|s| s.id == *wx_id)
+            || config.schemas.iter().any(|s| s.enabled && s.id == *wx_id)
     });
 
     // 若存在万象方案且勾选了独立外挂词库，自动将无调词库转换为带调格式并扁平存放于根目录 wx_pack_<stem>.dict.yaml
@@ -4861,8 +5767,7 @@ pub fn save_unified_config(user_dir: &str, config: UnifiedFullConfig) -> Result<
 
     for wx_id in &wx_ids {
         let wx_schema = u_path.join(format!("{}.schema.yaml", wx_id));
-        let wx_custom = u_path.join(format!("{}.custom.yaml", wx_id));
-        if wx_schema.exists() || wx_custom.exists() || config.schemas.iter().any(|s| s.id == *wx_id) {
+        if wx_schema.exists() || config.schemas.iter().any(|s| s.enabled && s.id == *wx_id) {
             let mut wx_yaml = String::new();
             wx_yaml.push_str("# WeaselTune 生成的万象拼音专属定制补丁\n");
             wx_yaml.push_str("patch:\n");
@@ -4920,7 +5825,9 @@ pub fn save_unified_config(user_dir: &str, config: UnifiedFullConfig) -> Result<
                 wx_yaml.push_str(&fuzzy_yaml_block);
             }
             wx_yaml.push_str(&page_keys_yaml_block);
+            wx_yaml.push_str(&custom_punct_yaml_block);
             wx_yaml.push_str(stats_filter_block);
+            wx_yaml.push_str(&custom_lua_yaml_block);
             append_sorting_and_pin_patch(&mut wx_yaml, &config.rime_ice_toggles, false, false);
 
             // 万象拼音外挂自定义词库挂载 (translator/packs，已自动转换为带声调格式)
@@ -5012,7 +5919,9 @@ pub fn save_unified_config(user_dir: &str, config: UnifiedFullConfig) -> Result<
                     other_yaml.push_str(&fuzzy_yaml_block);
                 }
                 other_yaml.push_str(&page_keys_yaml_block);
+                other_yaml.push_str(&custom_punct_yaml_block);
                 other_yaml.push_str(stats_filter_block);
+                other_yaml.push_str(&custom_lua_yaml_block);
                 append_sorting_and_pin_patch(&mut other_yaml, &config.rime_ice_toggles, false, false);
 
                 let _ = validate_yaml(&other_yaml, &format!("{}.custom.yaml", s.id));

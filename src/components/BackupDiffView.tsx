@@ -14,6 +14,9 @@ import {
   RefreshCw,
   AlertCircle,
   Save,
+  Download,
+  Upload,
+  Package,
 } from 'lucide-react';
 import { invoke } from '@tauri-apps/api/core';
 
@@ -22,6 +25,7 @@ interface BackupDiffViewProps {
   onRestore: (snapshotId: string) => void;
   onCreateBackup: (note: string) => void;
   onFetchDiff: (snapshotId: string) => Promise<DiffItem[]>;
+  onBundleImported?: () => Promise<void>;
   restoring: boolean;
   userDir?: string;
   deployerPath?: string;
@@ -182,6 +186,7 @@ export const BackupDiffView: React.FC<BackupDiffViewProps> = ({
   onRestore,
   onCreateBackup,
   onFetchDiff,
+  onBundleImported,
   restoring,
   userDir,
   deployerPath,
@@ -200,6 +205,55 @@ export const BackupDiffView: React.FC<BackupDiffViewProps> = ({
   const [syncing, setSyncing] = useState(false);
   const [savingSync, setSavingSync] = useState(false);
   const [syncMessage, setSyncMessage] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
+
+  // 配置迁移包 (.zip) 导入/导出状态
+  const [exportingBundle, setExportingBundle] = useState(false);
+  const [importingBundle, setImportingBundle] = useState(false);
+  const [bundleMsg, setBundleMsg] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
+
+  const handleExportBundle = async () => {
+    if (!userDir || exportingBundle) return;
+    setExportingBundle(true);
+    setBundleMsg(null);
+    try {
+      const res = await invoke<{ success: boolean; path: string; file_count: number; message: string } | null>(
+        'export_config_bundle',
+        { userDir }
+      );
+      if (res) {
+        setBundleMsg({ type: 'success', text: `${res.message} (${res.path})` });
+      }
+    } catch (err: any) {
+      setBundleMsg({ type: 'error', text: `导出迁移包失败: ${err}` });
+    } finally {
+      setExportingBundle(false);
+    }
+  };
+
+  const handleImportBundle = async () => {
+    if (!userDir || importingBundle) return;
+    setImportingBundle(true);
+    setBundleMsg(null);
+    try {
+      const res = await invoke<{ success: boolean; path: string; file_count: number; message: string } | null>(
+        'import_config_bundle',
+        { userDir }
+      );
+      if (res) {
+        setBundleMsg({
+          type: 'success',
+          text: `${res.message} 请点击右上角「保存并重新部署」使其在小狼毫中生效。`,
+        });
+        if (onBundleImported) {
+          await onBundleImported();
+        }
+      }
+    } catch (err: any) {
+      setBundleMsg({ type: 'error', text: `导入迁移包失败: ${err}` });
+    } finally {
+      setImportingBundle(false);
+    }
+  };
 
   useEffect(() => {
     if (userDir) {
@@ -312,6 +366,129 @@ export const BackupDiffView: React.FC<BackupDiffViewProps> = ({
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: '22px' }}>
+      {/* 一键导出 / 导入配置迁移包 (.zip) */}
+      <div className="glass-panel" style={{ padding: '24px', borderRadius: '16px' }}>
+        <div
+          style={{
+            display: 'flex',
+            justifyContent: 'space-between',
+            alignItems: 'center',
+            gap: '14px',
+            flexWrap: 'wrap',
+            marginBottom: '12px',
+          }}
+        >
+          <div>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '10px', fontSize: '18px', fontWeight: 800, color: 'var(--text-main)' }}>
+              <Package size={22} color="#34d399" />
+              <span>一键导出 / 导入配置迁移包 (.zip)</span>
+            </div>
+            <div style={{ fontSize: '13px', color: 'var(--text-muted)', marginTop: '4px', lineHeight: 1.6 }}>
+              换新电脑一键迁移以下 5 项核心配置（导入前会自动备份当前配置快照，安全防丢）：
+            </div>
+          </div>
+
+          <div style={{ display: 'flex', gap: '10px', alignItems: 'center', flexWrap: 'wrap' }}>
+            <button
+              type="button"
+              onClick={handleExportBundle}
+              disabled={exportingBundle || importingBundle || !userDir}
+              style={{
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: '6px',
+                padding: '9px 16px',
+                borderRadius: '8px',
+                backgroundColor: 'rgba(52, 211, 153, 0.16)',
+                border: '1px solid rgba(52, 211, 153, 0.45)',
+                color: '#34d399',
+                fontSize: '13px',
+                fontWeight: 700,
+                cursor: exportingBundle ? 'not-allowed' : 'pointer',
+              }}
+            >
+              <Download size={15} />
+              {exportingBundle ? '正在导出...' : '导出迁移包 (.zip)'}
+            </button>
+
+            <button
+              type="button"
+              onClick={handleImportBundle}
+              disabled={importingBundle || exportingBundle || !userDir}
+              style={{
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: '6px',
+                padding: '9px 16px',
+                borderRadius: '8px',
+                backgroundColor: '#0284c7',
+                border: 'none',
+                color: '#ffffff',
+                fontSize: '13px',
+                fontWeight: 700,
+                cursor: importingBundle ? 'not-allowed' : 'pointer',
+              }}
+            >
+              <Upload size={15} />
+              {importingBundle ? '正在导入...' : '导入迁移包 (.zip)'}
+            </button>
+          </div>
+        </div>
+
+        <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
+          {[
+            '*.custom.yaml',
+            'custom_phrase*.txt',
+            'custom_dicts/',
+            'lua/custom/',
+            'weaseltune_custom_patches.json',
+          ].map((tag) => (
+            <span
+              key={tag}
+              className="mono"
+              style={{
+                fontSize: '11.5px',
+                padding: '3px 9px',
+                borderRadius: '6px',
+                backgroundColor: 'var(--bg-tertiary)',
+                border: '1px solid var(--border)',
+                color: 'var(--text-main)',
+              }}
+            >
+              {tag}
+            </span>
+          ))}
+        </div>
+
+        {bundleMsg && (
+          <div
+            style={{
+              marginTop: '12px',
+              padding: '10px 14px',
+              borderRadius: '8px',
+              fontSize: '12.5px',
+              fontWeight: 600,
+              display: 'flex',
+              alignItems: 'center',
+              gap: '8px',
+              backgroundColor:
+                bundleMsg.type === 'success'
+                  ? 'rgba(52, 211, 153, 0.14)'
+                  : 'rgba(239, 68, 68, 0.14)',
+              border:
+                bundleMsg.type === 'success'
+                  ? '1px solid rgba(52, 211, 153, 0.4)'
+                  : '1px solid rgba(239, 68, 68, 0.4)',
+              color: bundleMsg.type === 'success' ? '#34d399' : '#f87171',
+              wordBreak: 'break-all',
+            }}
+          >
+            {bundleMsg.type === 'success' ? <CheckCircle2 size={15} style={{ flexShrink: 0 }} /> : <AlertCircle size={15} style={{ flexShrink: 0 }} />}
+            <span>{bundleMsg.text}</span>
+          </div>
+        )}
+      </div>
+
       {/* 跨设备词库与配置同步 (Rime Sync) */}
       <div className="glass-panel" style={{ padding: '24px', borderRadius: '16px' }}>
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '16px', flexWrap: 'wrap', gap: '14px' }}>

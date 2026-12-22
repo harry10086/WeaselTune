@@ -1219,12 +1219,15 @@ export function App() {
                   toggles={config.rime_ice_toggles}
                   dictFiles={config.dict_files}
                   customDicts={config.custom_dicts || []}
+                  customLuaScripts={config.custom_lua_scripts || []}
                   schemas={config.schemas}
                   userDir={env?.rime_user_dir}
                   availableGrammarModels={env?.available_grammar_models}
                   onFuzzyChange={(newFuzzy) => setConfig({ ...config, fuzzy_pinyin: newFuzzy })}
                   onTogglesChange={(newToggles) => setConfig({ ...config, rime_ice_toggles: newToggles })}
                   onCustomDictsChange={(newCustomDicts) => setConfig({ ...config, custom_dicts: newCustomDicts })}
+                  onCustomLuaScriptsChange={(newScripts) => setConfig({ ...config, custom_lua_scripts: newScripts })}
+                  onSchemasChange={(newSchemas) => setConfig({ ...config, schemas: newSchemas })}
                   onRefresh={async () => {
                     if (env?.rime_user_dir) {
                       try {
@@ -1242,8 +1245,10 @@ export function App() {
                 <KeysView
                   keyBindings={config.key_bindings}
                   schemas={config.schemas}
+                  customPunctRules={config.custom_punct_rules || []}
                   onKeyBindingsChange={(newKb) => setConfig({ ...config, key_bindings: newKb })}
                   onSchemasChange={(newSchemas) => setConfig({ ...config, schemas: newSchemas })}
+                  onCustomPunctRulesChange={(newRules) => setConfig({ ...config, custom_punct_rules: newRules })}
                 />
               )}
 
@@ -1277,6 +1282,10 @@ export function App() {
                   onRestore={handleRestoreSnapshot}
                   onCreateBackup={handleCreateSnapshot}
                   onFetchDiff={handleFetchDiff}
+                  onBundleImported={async () => {
+                    await loadInitialData();
+                    showToast('配置迁移包已导入并刷新，请点击「保存并重新部署」使其生效！', 'success');
+                  }}
                   restoring={saving}
                   userDir={env?.rime_user_dir}
                   deployerPath={env?.deployer_path}
