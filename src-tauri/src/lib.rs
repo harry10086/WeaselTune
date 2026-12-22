@@ -529,6 +529,7 @@ pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
         .setup(|app| {
+            updater::cleanup_old_update_artifacts();
             if let Some(window) = app.get_webview_window("main") {
                 if let Some(icon) = app.default_window_icon() {
                     let _ = window.set_icon(icon.clone());
@@ -1540,13 +1541,15 @@ GPT模型\tgpt mo xing\t100
 
         let script = updater::build_windows_self_replace_script(
             4242,
-            std::path::Path::new("C:\\Tools\\WeaselTune.exe"),
-            std::path::Path::new("C:\\Tools\\WeaselTune.exe.new"),
-            std::path::Path::new("C:\\Tools\\WeaselTune.exe.old"),
+            std::path::Path::new("C:\\Harry's Tools\\WeaselTune.exe"),
+            std::path::Path::new("C:\\Harry's Tools\\WeaselTune.exe.new"),
+            std::path::Path::new("C:\\Harry's Tools\\WeaselTune.exe.old"),
         );
-        assert!(script.contains("set \"PID=4242\""));
-        assert!(script.contains("move /Y \"%NEW%\" \"%CUR%\""));
-        assert!(script.contains("start \"\" \"%CUR%\""));
+        assert!(script.contains("$targetPid = 4242"));
+        assert!(script.contains("C:\\Harry''s Tools\\WeaselTune.exe"));
+        assert!(script.contains("Wait-Process -Id $targetPid"));
+        assert!(script.contains("Move-Item -LiteralPath $new -Destination $cur -Force"));
+        assert!(script.contains("Start-Process -FilePath $cur"));
     }
 
     #[test]

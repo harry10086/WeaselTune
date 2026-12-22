@@ -20,7 +20,8 @@
   - **特色功能卡片紧凑化与智能悬浮气泡**：缩小卡片高度提升浏览效率，鼠标移入即时弹出完整说明与示例，第一行与右侧边缘自动翻转方向防遮挡；
   - **语法模型推荐长度自动对齐**：新增 `recommended_grammar_lens`，切换模型或启用开关时自动应用推荐最大/最小长度（万象方案 + 万象模型 `6/2`、雾凇/白霜/薄荷 + 万象模型 `6/3`、Qwen 等轻量模型 `5/2`），修复后端误将万象方案 `min_length` 强制改回 `3` 的问题，并新增「恢复推荐值」按钮；
   - **方案卸载残留清理修复**：卸载方案时自动清理 `build/` 下对应编译缓存及万象 `wx_pack_*.dict.yaml`（严格保留独立 `*.gram` 模型与 `*.userdb` 词频库）；修复 `wanxiang*.schema.yaml` 已卸载但旧 `.custom.yaml` 残留时仍被反复重写的问题；
-  - **万象自定义短语自动同步与薄荷补丁冲突修复**：保存自定义短语或部署万象方案时，自动将 `custom_phrase.txt` 同步生成为万象所需的 `custom_phrase.dict.yaml`（解决雾凇正常、万象自定义短语失效问题）；同时修复薄荷拼音挂载 `custom_phrase` 与自定义 Lua 翻译器的 `@before 0` 键名冲突。
+  - **万象自定义短语自动同步与薄荷补丁冲突修复**：保存自定义短语或部署万象方案时，自动将 `custom_phrase.txt` 同步生成为万象所需的 `custom_phrase.dict.yaml`（解决雾凇正常、万象自定义短语失效问题）；同时修复薄荷拼音挂载 `custom_phrase` 与自定义 Lua 翻译器的 `@before 0` 键名冲突；
+  - **一键自动更新自替换稳定性修复**：将 Windows 延迟自替换脚本从 `cmd.exe` 替换为纯 ASCII PowerShell 脚本（修复 `CREATE_NO_WINDOW | DETACHED_PROCESS`、UTF-8 批处理跳转与 `ping` 延时失效问题），新增 `Wait-Process` 等待释放句柄、失败自动回滚、日志 `%TEMP%\weaseltune_updater.log` 及启动自动清理 `.old` 残留。
 
 ## [v0.3.1] - 2026-12-21
 

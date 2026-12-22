@@ -49,59 +49,97 @@ pub fn parse_sha256_for_file(content: &str, target_file: &str) -> Option<String>
     None
 }
 
-/// 生成 Windows 延迟自替换并重启的批处理脚本内容
+/// 转义 PowerShell 单引号字符串字面量
+fn ps_single_quote(s: &str) -> String {
+    format!("'{}'", s.replace('\'', "''"))
+}
+
+/// 生成 Windows 延迟自替换并重启的 PowerShell 脚本（纯 ASCII，彻底规避 cmd.exe UTF-8/DETACHED_PROCESS/ping 延时失效问题）
 pub fn build_windows_self_replace_script(
     pid: u32,
     current_exe: &Path,
     new_exe: &Path,
     backup_exe: &Path,
 ) -> String {
-    let cur = current_exe.to_string_lossy();
-    let newp = new_exe.to_string_lossy();
-    let bak = backup_exe.to_string_lossy();
+    let cur = ps_single_quote(&current_exe.to_string_lossy());
+    let newp = ps_single_quote(&new_exe.to_string_lossy());
+    let bak = ps_single_quote(&backup_exe.to_string_lossy());
+    let logp = ps_single_quote(
+        &std::env::temp_dir()
+            .join("weaseltune_updater.log")
+            .to_string_lossy(),
+    );
     format!(
-        "@echo off\r\n\
-chcp 65001 >nul 2>&1\r\n\
-setlocal enabledelayedexpansion\r\n\
-set \"PID={pid}\"\r\n\
-set \"CUR={cur}\"\r\n\
-set \"NEW={newp}\"\r\n\
-set \"BAK={bak}\"\r\n\
-\r\n\
-REM 等待原进程退出（最多约 20 秒）\r\n\
-for /L %%i in (1,1,40) do (\r\n\
-  tasklist /FI \"PID eq %PID%\" 2>nul | find \"%PID%\" >nul\r\n\
-  if errorlevel 1 goto :do_replace\r\n\
-  ping -n 1 -w 500 127.0.0.1 >nul\r\n\
-)\r\n\
-\r\n\
-:do_replace\r\n\
-REM 重试替换目标 EXE（兼容杀毒软件短暂占用）\r\n\
-for /L %%r in (1,1,15) do (\r\n\
-  if exist \"%BAK%\" del /F /Q \"%BAK%\" >nul 2>&1\r\n\
-  move /Y \"%CUR%\" \"%BAK%\" >nul 2>&1\r\n\
-  if not errorlevel 1 (\r\n\
-    move /Y \"%NEW%\" \"%CUR%\" >nul 2>&1\r\n\
-    if not errorlevel 1 goto :launch_new\r\n\
-    REM 若第二步失败则回滚旧版\r\n\
-    move /Y \"%BAK%\" \"%CUR%\" >nul 2>&1\r\n\
-  )\r\n\
-  ping -n 1 -w 500 127.0.0.1 >nul\r\n\
-)\r\n\
-goto :cleanup\r\n\
-\r\n\
-:launch_new\r\n\
-start \"\" \"%CUR%\"\r\n\
-ping -n 2 127.0.0.1 >nul\r\n\
-if exist \"%BAK%\" del /F /Q \"%BAK%\" >nul 2>&1\r\n\
-\r\n\
-:cleanup\r\n\
-del /F /Q \"%~f0\" >nul 2>&1\r\n",
+        "$ErrorActionPreference = 'Stop'\r\n\
+$targetPid = {pid}\r\n\
+$cur = {cur}\r\n\
+$new = {newp}\r\n\
+$bak = {bak}\r\n\
+$log = {logp}\r\n\
+function Write-Log($msg) {{\r\n\
+  try {{ Add-Content -Path $log -Value ('[' + (Get-Date -Format 'yyyy-MM-dd HH:mm:ss') + '] ' + $msg) -Encoding UTF8 }} catch {{}}\r\n\
+}}\r\n\
+Write-Log \"Start self-update pid=$targetPid cur=$cur\"\r\n\
+try {{ Wait-Process -Id $targetPid -Timeout 25 -ErrorAction SilentlyContinue }} catch {{}}\r\n\
+Start-Sleep -Milliseconds 700\r\n\
+if (-not (Test-Path -LiteralPath $new)) {{\r\n\
+  Write-Log \"ERROR: new exe missing: $new\"\r\n\
+  exit 1\r\n\
+}}\r\n\
+$replaced = $false\r\n\
+for ($i = 1; $i -le 30; $i++) {{\r\n\
+  try {{\r\n\
+    if (Test-Path -LiteralPath $bak) {{ Remove-Item -LiteralPath $bak -Force -ErrorAction SilentlyContinue }}\r\n\
+    Move-Item -LiteralPath $cur -Destination $bak -Force\r\n\
+    try {{\r\n\
+      Move-Item -LiteralPath $new -Destination $cur -Force\r\n\
+      $replaced = $true\r\n\
+      Write-Log \"Replaced successfully on attempt $i\"\r\n\
+      break\r\n\
+    }} catch {{\r\n\
+      Write-Log \"Attempt $i second move failed, rolling back: $($_.Exception.Message)\"\r\n\
+      if ((Test-Path -LiteralPath $bak) -and (-not (Test-Path -LiteralPath $cur))) {{\r\n\
+        Move-Item -LiteralPath $bak -Destination $cur -Force -ErrorAction SilentlyContinue\r\n\
+      }}\r\n\
+      throw\r\n\
+    }}\r\n\
+  }} catch {{\r\n\
+    Write-Log \"Attempt $i failed: $($_.Exception.Message)\"\r\n\
+    Start-Sleep -Milliseconds 500\r\n\
+  }}\r\n\
+}}\r\n\
+if ($replaced) {{\r\n\
+  try {{\r\n\
+    $workDir = Split-Path -Parent $cur\r\n\
+    Start-Process -FilePath $cur -WorkingDirectory $workDir\r\n\
+    Write-Log \"Launched updated exe\"\r\n\
+  }} catch {{\r\n\
+    Write-Log \"ERROR launching exe: $($_.Exception.Message)\"\r\n\
+  }}\r\n\
+  Start-Sleep -Milliseconds 1500\r\n\
+  Remove-Item -LiteralPath $bak -Force -ErrorAction SilentlyContinue\r\n\
+}} else {{\r\n\
+  Write-Log \"ERROR: failed to replace after 30 attempts\"\r\n\
+}}\r\n\
+Remove-Item -LiteralPath $PSCommandPath -Force -ErrorAction SilentlyContinue\r\n",
         pid = pid,
         cur = cur,
         newp = newp,
-        bak = bak
+        bak = bak,
+        logp = logp
     )
+}
+
+/// 启动时自动清理上次更新残留的 .old 备份文件
+pub fn cleanup_old_update_artifacts() {
+    if let Ok(exe) = std::env::current_exe() {
+        if let Some(dir) = exe.parent() {
+            let old_path = dir.join("WeaselTune.exe.old");
+            if old_path.exists() {
+                let _ = fs::remove_file(old_path);
+            }
+        }
+    }
 }
 
 fn emit_progress(
@@ -329,18 +367,30 @@ pub async fn download_and_apply_update(
     let pid = std::process::id();
     let script_content =
         build_windows_self_replace_script(pid, &current_exe, &new_exe_path, &backup_exe_path);
-    let script_path = std::env::temp_dir().join(format!("weaseltune_self_update_{}.cmd", pid));
-    fs::write(&script_path, script_content)
+    let script_path = std::env::temp_dir().join(format!("weaseltune_self_update_{}.ps1", pid));
+    // 写入 UTF-8 BOM 以确保 Windows PowerShell 5.1 正确识别中文路径
+    let mut script_bytes = vec![0xEF, 0xBB, 0xBF];
+    script_bytes.extend_from_slice(script_content.as_bytes());
+    fs::write(&script_path, script_bytes)
         .map_err(|e| format!("写入自动更新脚本失败: {}", e))?;
 
     #[cfg(target_os = "windows")]
     {
         use std::os::windows::process::CommandExt;
         const CREATE_NO_WINDOW: u32 = 0x08000000;
-        const DETACHED_PROCESS: u32 = 0x00000008;
-        std::process::Command::new("cmd.exe")
-            .args(["/C", &script_path.to_string_lossy()])
-            .creation_flags(CREATE_NO_WINDOW | DETACHED_PROCESS)
+        const CREATE_NEW_PROCESS_GROUP: u32 = 0x00000200;
+        std::process::Command::new("powershell.exe")
+            .args([
+                "-NoProfile",
+                "-ExecutionPolicy",
+                "Bypass",
+                "-WindowStyle",
+                "Hidden",
+                "-File",
+                &script_path.to_string_lossy(),
+            ])
+            .current_dir(std::env::temp_dir())
+            .creation_flags(CREATE_NO_WINDOW | CREATE_NEW_PROCESS_GROUP)
             .spawn()
             .map_err(|e| format!("启动自动更新替换进程失败: {}", e))?;
     }
@@ -348,7 +398,7 @@ pub async fn download_and_apply_update(
     // 稍作等待确保前端收到 applying 事件后再退出当前进程
     let app_handle = app.clone();
     tauri::async_runtime::spawn(async move {
-        std::thread::sleep(std::time::Duration::from_millis(350));
+        std::thread::sleep(std::time::Duration::from_millis(450));
         app_handle.exit(0);
     });
 
