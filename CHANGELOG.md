@@ -4,6 +4,15 @@
 
 ---
 
+## [v0.3.4] - 2026-12-23
+
+* 🌐 **修复未开 TUN 模式下无法通过系统代理下载方案与更新的问题**（响应 Issue #8）：
+  - 为 `reqwest` 启用 **`system-proxy`** 特性，方案商店检查、方案下载、软件版本检查与一键自更新下载现均自动跟随 **Windows 系统代理**（注册表）及 `HTTP_PROXY` / `HTTPS_PROXY` / `ALL_PROXY` 环境变量。
+* 🔄 **优化版本检查与 GitHub API 403/429 限流兜底**：
+  - 软件自身版本检查迁移至 Rust 后端命令 `check_app_latest_release`，当 `api.github.com` 触发 403/429 限流或异常时，自动回退至 `github.com/.../releases/latest` 的 **302 网页重定向**解析最新 tag（不受 60 次/小时匿名配额限制）；
+  - 前端准确区分「GitHub API 触发限流 (HTTP 403/429)」与「网络连接/代理异常」，不再统一误报为断网；
+  - 方案商店为 `qwen14b_grammar`、`qwen14b_dicts`、`rime_frost` 同步补全 403/429 网页重定向兜底（与 `wanxiang`、`shi_emoji` 保持一致）。
+
 ## [v0.3.3] - 2026-12-22
 
 * 😀 **集成「诗Emoji (`YebaiZhao/rime-shi-emoji`)」可选 Lua 增强插件**：

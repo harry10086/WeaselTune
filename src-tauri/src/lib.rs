@@ -461,6 +461,11 @@ async fn uninstall_schema_store_item(
 }
 
 #[tauri::command]
+async fn check_app_latest_release() -> Result<updater::AppLatestReleaseInfo, String> {
+    updater::check_latest_release().await
+}
+
+#[tauri::command]
 async fn download_and_apply_app_update(
     app: tauri::AppHandle,
     version_tag: String,
@@ -575,6 +580,7 @@ pub fn run() {
             check_schema_store_updates,
             install_or_update_schema,
             uninstall_schema_store_item,
+            check_app_latest_release,
             download_and_apply_app_update,
             validate_custom_lua_script,
             read_custom_lua_script,
@@ -1538,6 +1544,13 @@ GPT模型\tgpt mo xing\t100
             Some("abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789".to_string())
         );
         assert_eq!(updater::parse_sha256_for_file(sha_txt, "not_exist.exe"), None);
+
+        let err_403 = updater::classify_github_update_error(403);
+        assert!(err_403.contains("限流") && err_403.contains("403"));
+        let err_429 = updater::classify_github_update_error(429);
+        assert!(err_429.contains("限流") && err_429.contains("429"));
+        let err_502 = updater::classify_github_update_error(502);
+        assert!(err_502.contains("502") && !err_502.contains("限流"));
 
         let script = updater::build_windows_self_replace_script(
             4242,

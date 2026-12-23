@@ -160,14 +160,10 @@ export function App() {
       }
 
       if (!latestTag) {
-        const resp = await fetch('https://api.github.com/repos/harry10086/WeaselTune/releases/latest', {
-          headers: { Accept: 'application/vnd.github.v3+json' },
-        });
-        if (!resp.ok) {
-          throw new Error(`GitHub HTTP ${resp.status}`);
-        }
-        const data = await resp.json();
-        latestTag = (data.tag_name || data.name || '').trim();
+        const data = await invoke<{ tag_name: string; html_url: string; source: string }>(
+          'check_app_latest_release'
+        );
+        latestTag = (data.tag_name || '').trim();
         releaseUrl = data.html_url || releaseUrl;
         try {
           localStorage.setItem(
@@ -226,10 +222,11 @@ export function App() {
     } catch (err: any) {
       if (!silent) {
         console.error('Check update failed:', err);
+        const rawMsg = typeof err === 'string' ? err : err?.message || String(err || '');
         setUpdateInfo({
           status: 'error',
           releaseUrl: 'https://github.com/harry10086/WeaselTune/releases',
-          errorMessage: '检查失败，请确认网络连接',
+          errorMessage: rawMsg || '检查失败，请确认网络连接或系统代理设置',
         });
       }
     }

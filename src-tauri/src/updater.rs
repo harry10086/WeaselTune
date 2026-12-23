@@ -28,6 +28,90 @@ pub struct AppUpdateResult {
     pub restarting: bool,
 }
 
+#[derive(Serialize, Deserialize, Clone, Debug)]
+pub struct AppLatestReleaseInfo {
+    pub tag_name: String,
+    pub html_url: String,
+    pub source: String, // "api" | "web_redirect"
+}
+
+/// 根据 GitHub HTTP 状态码生成面向用户的清晰错误说明，区分 API 限流与网络连接问题
+pub fn classify_github_update_error(status: u16) -> String {
+    if status == 403 || status == 429 {
+        format!(
+            "GitHub API 触发限流 (HTTP {})，请稍后重试或直接打开 Releases 页面",
+            status
+        )
+    } else {
+        format!("GitHub 返回 HTTP {}，请稍后重试", status)
+    }
+}
+
+/// 通过 Rust 后端（跟随 Windows 系统代理）检查 WeaselTune 最新版本；
+/// 若 api.github.com 触发 403/429 限流或请求失败，自动回退至网页 302 重定向解析 tag
+pub async fn check_latest_release() -> Result<AppLatestReleaseInfo, String> {
+    let client = reqwest::Client::builder()
+        .user_agent(concat!("WeaselTune/", env!("CARGO_PKG_VERSION"), " (Update Checker)"))
+        .connect_timeout(std::time::Duration::from_secs(12))
+        .timeout(std::time::Duration::from_secs(20))
+        .build()
+        .map_err(|e| format!("初始化 HTTP 客户端失败: {}", e))?;
+
+    let api_url = format!("https://api.github.com/repos/{}/releases/latest", GITHUB_REPO);
+    let api_err: String = match client
+        .get(&api_url)
+        .header("Accept", "application/vnd.github.v3+json")
+        .send()
+        .await
+    {
+        Ok(resp) => {
+            if resp.status().is_success() {
+                if let Ok(data) = resp.json::<serde_json::Value>().await {
+                    let tag = data
+                        .get("tag_name")
+                        .or_else(|| data.get("name"))
+                        .and_then(|v| v.as_str())
+                        .unwrap_or("")
+                        .trim()
+                        .to_string();
+                    if !tag.is_empty() {
+                        let html_url = data
+                            .get("html_url")
+                            .and_then(|v| v.as_str())
+                            .map(|s| s.to_string())
+                            .unwrap_or_else(|| {
+                                format!("https://github.com/{}/releases/tag/{}", GITHUB_REPO, tag)
+                            });
+                        return Ok(AppLatestReleaseInfo {
+                            tag_name: tag,
+                            html_url,
+                            source: "api".to_string(),
+                        });
+                    }
+                }
+                "解析 GitHub Release 响应失败".to_string()
+            } else {
+                classify_github_update_error(resp.status().as_u16())
+            }
+        }
+        Err(e) => format!("检查失败，请确认网络连接或系统代理设置 ({})", e),
+    };
+
+    // 回退：通过 github.com/{repo}/releases/latest 的 302 重定向获取最新 tag，不受 API 60次/小时限制
+    if let Some(tag) =
+        crate::schema_store::resolve_latest_tag_via_web_redirect(&client, GITHUB_REPO).await
+    {
+        let html_url = format!("https://github.com/{}/releases/tag/{}", GITHUB_REPO, tag);
+        return Ok(AppLatestReleaseInfo {
+            tag_name: tag,
+            html_url,
+            source: "web_redirect".to_string(),
+        });
+    }
+
+    Err(api_err)
+}
+
 /// 从 sha256.txt 文本中提取目标文件名（如 WeaselTune.exe）对应的 64 位十六进制 SHA-256 哈希
 pub fn parse_sha256_for_file(content: &str, target_file: &str) -> Option<String> {
     let target_lower = target_file.to_lowercase();

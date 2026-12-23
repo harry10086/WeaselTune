@@ -726,10 +726,14 @@ async fn fetch_github_json(client: &reqwest::Client, url: &str) -> Result<serde_
 
     let status = resp.status();
     if !status.is_success() {
-        if status.as_u16() == 403 {
-            return Err("GitHub API 匿名配额已用尽 (60次/小时)，约 1 小时内重置；下载直链不受影响".to_string());
+        let code = status.as_u16();
+        if code == 403 || code == 429 {
+            return Err(format!(
+                "GitHub API 触发限流 (HTTP {})：匿名配额已用尽 (60次/小时)，约 1 小时内重置；下载直链不受影响",
+                code
+            ));
         }
-        return Err(format!("GitHub API 返回 HTTP {}", status.as_u16()));
+        return Err(format!("GitHub API 返回 HTTP {}", code));
     }
 
     let val = resp
@@ -743,8 +747,8 @@ async fn fetch_github_json(client: &reqwest::Client, url: &str) -> Result<serde_
     Ok(val)
 }
 
-/// 当 api.github.com 触发 403 限流时，通过 github.com/{repo}/releases/latest 的 302 重定向获取最新 tag（不受 API 60次/小时限制）
-async fn resolve_latest_tag_via_web_redirect(
+/// 当 api.github.com 触发 403/429 限流时，通过 github.com/{repo}/releases/latest 的 302 重定向获取最新 tag（不受 API 60次/小时限制）
+pub(crate) async fn resolve_latest_tag_via_web_redirect(
     client: &reqwest::Client,
     repo: &str,
 ) -> Option<String> {
@@ -963,86 +967,126 @@ async fn resolve_remote_info(
             })
         }
         "qwen14b_grammar" => {
-            let v = fetch_github_json(
+            match fetch_github_json(
                 client,
                 "https://api.github.com/repos/mizorewww/rime-qwen-freq/releases/latest",
             )
-            .await?;
-            let tag = v
-                .get("tag_name")
-                .and_then(|s| s.as_str())
-                .unwrap_or("latest")
-                .to_string();
-            let published_at = v
-                .get("published_at")
-                .and_then(|s| s.as_str())
-                .unwrap_or("")
-                .to_string();
-            let asset = v.get("assets").and_then(|a| a.as_array()).and_then(|arr| {
-                arr.iter().find(|a| {
-                    a.get("name").and_then(|n| n.as_str()) == Some("qwen14b-zh-hans.gram.gz")
-                })
-            });
-            let dl = asset
-                .and_then(|a| a.get("browser_download_url").and_then(|s| s.as_str()))
-                .map(|s| s.to_string())
-                .unwrap_or_else(|| {
-                    format!(
-                        "https://github.com/mizorewww/rime-qwen-freq/releases/download/{}/qwen14b-zh-hans.gram.gz",
-                        tag
-                    )
-                });
-            let size = asset.and_then(|a| a.get("size").and_then(|s| s.as_u64()));
-            Ok(ResolvedRemoteInfo {
-                version: tag,
-                updated_at: published_at,
-                notes: Some("Qwen3-14B-Base 离线蒸馏轻量语法模型 (qwen14b-zh-hans.gram)".to_string()),
-                download_url: dl,
-                asset_size_bytes: size,
-            })
+            .await
+            {
+                Ok(v) => {
+                    let tag = v
+                        .get("tag_name")
+                        .and_then(|s| s.as_str())
+                        .unwrap_or("latest")
+                        .to_string();
+                    let published_at = v
+                        .get("published_at")
+                        .and_then(|s| s.as_str())
+                        .unwrap_or("")
+                        .to_string();
+                    let asset = v.get("assets").and_then(|a| a.as_array()).and_then(|arr| {
+                        arr.iter().find(|a| {
+                            a.get("name").and_then(|n| n.as_str()) == Some("qwen14b-zh-hans.gram.gz")
+                        })
+                    });
+                    let dl = asset
+                        .and_then(|a| a.get("browser_download_url").and_then(|s| s.as_str()))
+                        .map(|s| s.to_string())
+                        .unwrap_or_else(|| {
+                            format!(
+                                "https://github.com/mizorewww/rime-qwen-freq/releases/download/{}/qwen14b-zh-hans.gram.gz",
+                                tag
+                            )
+                        });
+                    let size = asset.and_then(|a| a.get("size").and_then(|s| s.as_u64()));
+                    Ok(ResolvedRemoteInfo {
+                        version: tag,
+                        updated_at: published_at,
+                        notes: Some("Qwen3-14B-Base 离线蒸馏轻量语法模型 (qwen14b-zh-hans.gram)".to_string()),
+                        download_url: dl,
+                        asset_size_bytes: size,
+                    })
+                }
+                Err(err) => {
+                    if let Some(tag) = resolve_latest_tag_via_web_redirect(client, "mizorewww/rime-qwen-freq").await {
+                        Ok(ResolvedRemoteInfo {
+                            version: tag.clone(),
+                            updated_at: String::new(),
+                            notes: Some("Qwen3-14B-Base 离线蒸馏轻量语法模型 (qwen14b-zh-hans.gram)".to_string()),
+                            download_url: format!(
+                                "https://github.com/mizorewww/rime-qwen-freq/releases/download/{}/qwen14b-zh-hans.gram.gz",
+                                tag
+                            ),
+                            asset_size_bytes: None,
+                        })
+                    } else {
+                        Err(err)
+                    }
+                }
+            }
         }
         "qwen14b_dicts" => {
-            let v = fetch_github_json(
-                client,
-                "https://api.github.com/repos/mizorewww/rime-qwen-freq/releases/latest",
-            )
-            .await?;
-            let tag = v
-                .get("tag_name")
-                .and_then(|s| s.as_str())
-                .unwrap_or("latest")
-                .to_string();
-            let published_at = v
-                .get("published_at")
-                .and_then(|s| s.as_str())
-                .unwrap_or("")
-                .to_string();
             let variants = qwen_dict_variants();
             let chosen = variant_id
                 .and_then(|vid| variants.iter().find(|x| x.id == vid))
                 .unwrap_or(&variants[0]);
-            let asset = v.get("assets").and_then(|a| a.as_array()).and_then(|arr| {
-                arr.iter().find(|a| {
-                    a.get("name").and_then(|n| n.as_str()) == Some(chosen.asset_name.as_str())
-                })
-            });
-            let dl = asset
-                .and_then(|a| a.get("browser_download_url").and_then(|s| s.as_str()))
-                .map(|s| s.to_string())
-                .unwrap_or_else(|| {
-                    format!(
-                        "https://github.com/mizorewww/rime-qwen-freq/releases/download/{}/{}",
-                        tag, chosen.asset_name
-                    )
-                });
-            let size = asset.and_then(|a| a.get("size").and_then(|s| s.as_u64()));
-            Ok(ResolvedRemoteInfo {
-                version: tag,
-                updated_at: published_at,
-                notes: Some(format!("{} ({})", chosen.label, chosen.asset_name)),
-                download_url: dl,
-                asset_size_bytes: size,
-            })
+            match fetch_github_json(
+                client,
+                "https://api.github.com/repos/mizorewww/rime-qwen-freq/releases/latest",
+            )
+            .await
+            {
+                Ok(v) => {
+                    let tag = v
+                        .get("tag_name")
+                        .and_then(|s| s.as_str())
+                        .unwrap_or("latest")
+                        .to_string();
+                    let published_at = v
+                        .get("published_at")
+                        .and_then(|s| s.as_str())
+                        .unwrap_or("")
+                        .to_string();
+                    let asset = v.get("assets").and_then(|a| a.as_array()).and_then(|arr| {
+                        arr.iter().find(|a| {
+                            a.get("name").and_then(|n| n.as_str()) == Some(chosen.asset_name.as_str())
+                        })
+                    });
+                    let dl = asset
+                        .and_then(|a| a.get("browser_download_url").and_then(|s| s.as_str()))
+                        .map(|s| s.to_string())
+                        .unwrap_or_else(|| {
+                            format!(
+                                "https://github.com/mizorewww/rime-qwen-freq/releases/download/{}/{}",
+                                tag, chosen.asset_name
+                            )
+                        });
+                    let size = asset.and_then(|a| a.get("size").and_then(|s| s.as_u64()));
+                    Ok(ResolvedRemoteInfo {
+                        version: tag,
+                        updated_at: published_at,
+                        notes: Some(format!("{} ({})", chosen.label, chosen.asset_name)),
+                        download_url: dl,
+                        asset_size_bytes: size,
+                    })
+                }
+                Err(err) => {
+                    if let Some(tag) = resolve_latest_tag_via_web_redirect(client, "mizorewww/rime-qwen-freq").await {
+                        Ok(ResolvedRemoteInfo {
+                            version: tag.clone(),
+                            updated_at: String::new(),
+                            notes: Some(format!("{} ({})", chosen.label, chosen.asset_name)),
+                            download_url: format!(
+                                "https://github.com/mizorewww/rime-qwen-freq/releases/download/{}/{}",
+                                tag, chosen.asset_name
+                            ),
+                            asset_size_bytes: None,
+                        })
+                    } else {
+                        Err(err)
+                    }
+                }
+            }
         }
         "frost_cell_dicts" => {
             let variants = frost_cell_dict_variants();
@@ -1147,31 +1191,51 @@ async fn resolve_remote_info(
                 }
             }
 
-            let v = fetch_github_json(
+            match fetch_github_json(
                 client,
                 "https://api.github.com/repos/gaboolic/rime-frost/commits/master",
             )
-            .await?;
-            let short_sha: String = v
-                .get("sha")
-                .and_then(|s| s.as_str())
-                .unwrap_or("master")
-                .chars()
-                .take(7)
-                .collect();
-            let date = v
-                .pointer("/commit/committer/date")
-                .and_then(|s| s.as_str())
-                .unwrap_or("")
-                .to_string();
-            Ok(ResolvedRemoteInfo {
-                version: short_sha,
-                updated_at: date,
-                notes: None,
-                download_url: "https://github.com/gaboolic/rime-frost/archive/refs/heads/master.zip"
-                    .to_string(),
-                asset_size_bytes: None,
-            })
+            .await
+            {
+                Ok(v) => {
+                    let short_sha: String = v
+                        .get("sha")
+                        .and_then(|s| s.as_str())
+                        .unwrap_or("master")
+                        .chars()
+                        .take(7)
+                        .collect();
+                    let date = v
+                        .pointer("/commit/committer/date")
+                        .and_then(|s| s.as_str())
+                        .unwrap_or("")
+                        .to_string();
+                    Ok(ResolvedRemoteInfo {
+                        version: short_sha,
+                        updated_at: date,
+                        notes: None,
+                        download_url: "https://github.com/gaboolic/rime-frost/archive/refs/heads/master.zip"
+                            .to_string(),
+                        asset_size_bytes: None,
+                    })
+                }
+                Err(err) => {
+                    if let Some(tag) = resolve_latest_tag_via_web_redirect(client, "gaboolic/rime-frost").await {
+                        Ok(ResolvedRemoteInfo {
+                            version: tag.clone(),
+                            updated_at: String::new(),
+                            notes: Some("白霜官方发布包 (rime-frost-schemas.zip)".to_string()),
+                            download_url: format!(
+                                "https://github.com/gaboolic/rime-frost/releases/download/{}/rime-frost-schemas.zip",
+                                tag
+                            ),
+                            asset_size_bytes: None,
+                        })
+                    } else {
+                        Err(err)
+                    }
+                }
+            }
         }
         "shi_emoji" => {
             match fetch_github_json(

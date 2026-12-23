@@ -1,6 +1,6 @@
 [package]
 name = "tauri-app"
-version = "0.3.3"
+version = "0.3.4"
 description = "A Tauri App"
 authors = ["you"]
 edition = "2021"
@@ -31,7 +31,7 @@ winreg = "0.52"
 chrono = "0.4"
 walkdir = "2"
 regex = "1"
-reqwest = { version = "0.12", default-features = false, features = ["native-tls", "json", "stream"] }
+reqwest = { version = "0.12", default-features = false, features = ["native-tls", "json", "stream", "system-proxy"] }
 zip = { version = "2", default-features = false, features = ["deflate"] }
 flate2 = "1"
 futures-util = "0.3"
