@@ -83,6 +83,8 @@ pub fn detect_weasel_paths() -> (Option<String>, Option<String>, Option<String>)
 
     if deployer.is_none() {
         let candidates = [
+            r"C:\Program Files\Rime\weasel-0.18.0\WeaselDeployer.exe",
+            r"C:\Program Files\Rime\weasel-0.17.4\WeaselDeployer.exe",
             r"C:\Program Files\Rime\weasel-0.17.0\WeaselDeployer.exe",
             r"C:\Program Files\Rime\weasel-0.16.3\WeaselDeployer.exe",
             r"C:\Program Files\Rime\weasel-0.16.2\WeaselDeployer.exe",

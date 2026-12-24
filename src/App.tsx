@@ -555,13 +555,14 @@ export function App() {
   // 快照回滚
   const handleRestoreSnapshot = async (id: string) => {
     if (!env) return;
-    if (!confirm(`确定要将所有配置还原至备份快照 [${id}] 吗？当前现场会自动生成一次紧急快照。`)) {
+    if (!confirm(`确定要将所有配置还原至备份快照 [${id}] 吗？\n\n• 还原前会自动创建一次紧急快照\n• 自动校验 YAML 并修复失效的方案列表\n• 还原完成后自动重新部署小狼毫`)) {
       return;
     }
     try {
       const msg = await invoke<string>('restore_backup_snapshot', {
         userDir: env.rime_user_dir,
         snapshotId: id,
+        autoDeploy: true,
       });
       showToast(msg);
       await loadInitialData();
@@ -609,10 +610,17 @@ export function App() {
       const newSchemes = exists
         ? prev.preset_schemes.map((s) => (s.id === updatedScheme.id ? updatedScheme : s))
         : [updatedScheme, ...prev.preset_schemes];
+      const followLight =
+        !prev.style.color_scheme_dark ||
+        prev.style.color_scheme_dark === prev.style.color_scheme;
       return {
         ...prev,
         preset_schemes: newSchemes,
-        style: { ...prev.style, color_scheme: updatedScheme.id },
+        style: {
+          ...prev.style,
+          color_scheme: updatedScheme.id,
+          ...(followLight ? { color_scheme_dark: updatedScheme.id } : {}),
+        },
       };
     });
   };

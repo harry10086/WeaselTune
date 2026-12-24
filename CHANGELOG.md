@@ -4,6 +4,18 @@
 
 ---
 
+## [v0.3.5] - 2026-12-24
+
+* 🎨 **兼容小狼毫 `0.18.0` 皮肤与暗色模式设置**（响应 Issue #9）：
+  - 「外观与皮肤」新增 **「暗色模式皮肤 (`color_scheme_dark`)」** 设置项，支持 **跟随亮色皮肤** 或 **单独指定暗色皮肤**；选择跟随时切换亮色皮肤会自动同步，独立指定时不会被覆盖；
+  - 保存 `weasel.custom.yaml` 改为**无损保留未知 `patch:` 键**（如 `style/antialias_mode`、`style/mark_text`、`style/layout/hilite_padding` 等小狼毫 `0.18.0+` 新增选项），并保留已有皮肤中的扩展颜色子字段（如 `candidate_back_color`、`hilited_label_color`、`hilited_shadow_color` 等，已删除皮肤不会复活）；
+  - 不再硬编码覆盖 `"style/display_tray_icon": false`，改为保留并按实际配置写入；
+  - 兜底探测路径新增 `weasel-0.18.0` 与 `weasel-0.17.4`。
+* 🛡️ **加固备份快照恢复与自动重新部署**：
+  - 恢复快照前自动校验 `*.custom.yaml` 语法合法性（历史快照若含重复键会自动平滑清理，损坏则阻止恢复以免破坏部署）；
+  - 恢复完成后自动调用 `repair_default_schema_list`，防止从旧快照还原后 `default.custom.yaml` 指向已删除的旧方案（如 `missing input schema`）；
+  - 一键还原备份完成后默认**自动触发重新部署**，无需再手动补点部署，并在确认弹窗中清晰说明全部步骤。
+
 ## [v0.3.4] - 2026-12-23
 
 * 🌐 **修复未开 TUN 模式下无法通过系统代理下载方案与更新的问题**（响应 Issue #8）：

@@ -176,18 +176,41 @@ pub fn restore_snapshot(user_dir: &str, snapshot_id: &str) -> Result<String, Str
     // 在恢复前先自动给当前现场做一次紧急安全快照
     let _ = create_snapshot(user_dir, Some("pre_rollback"));
 
+    // 先校验快照内 *.custom.yaml 合法性（若历史快照含重复键则自动平滑清理后再写入，避免恢复后部署报错）
+    let mut restored_files: Vec<(PathBuf, String)> = Vec::new();
+    let mut healed_yaml_count = 0usize;
     if let Ok(entries) = fs::read_dir(&snapshot_dir) {
         for entry in entries.flatten() {
             let src = entry.path();
             if src.is_file() {
                 if let Some(fname) = src.file_name() {
                     if fname != "empty.txt" {
-                        let dst = u_path.join(fname);
-                        fs::copy(&src, &dst).map_err(|e| format!("恢复文件 {} 失败: {}", fname.to_string_lossy(), e))?;
+                        let fname_str = fname.to_string_lossy().to_string();
+                        if fname_str.ends_with(".custom.yaml") {
+                            let raw = fs::read_to_string(&src)
+                                .map_err(|e| format!("读取备份文件 {} 失败: {}", fname_str, e))?;
+                            if crate::patcher::validate_yaml(&raw, &fname_str).is_err() {
+                                let cleaned = crate::patcher::clean_duplicate_yaml_keys(&raw);
+                                crate::patcher::validate_yaml(&cleaned, &fname_str).map_err(|e| {
+                                    format!("备份文件 {} YAML 语法已损坏，已阻止恢复以免导致部署失败: {}", fname_str, e)
+                                })?;
+                                let dst = u_path.join(&fname_str);
+                                fs::write(&dst, cleaned)
+                                    .map_err(|e| format!("恢复并修复 {} 失败: {}", fname_str, e))?;
+                                healed_yaml_count += 1;
+                                continue;
+                            }
+                        }
+                        restored_files.push((src, fname_str));
                     }
                 }
             }
         }
+    }
+
+    for (src, fname_str) in restored_files {
+        let dst = u_path.join(&fname_str);
+        fs::copy(&src, &dst).map_err(|e| format!("恢复文件 {} 失败: {}", fname_str, e))?;
     }
 
     // 同步恢复 lua/custom/*.lua
@@ -210,7 +233,21 @@ pub fn restore_snapshot(user_dir: &str, snapshot_id: &str) -> Result<String, Str
         }
     }
 
-    Ok(format!("已成功还原至备份: {}", snapshot_id))
+    // 自动修复 default.custom.yaml 中可能指向已删除旧方案的 schema_list，避免恢复旧快照后部署报 missing input schema
+    let schema_repaired = crate::patcher::repair_default_schema_list(user_dir).unwrap_or(false);
+
+    let mut notes = Vec::new();
+    if healed_yaml_count > 0 {
+        notes.push(format!("已自动修复 {} 个含重复键的历史 YAML", healed_yaml_count));
+    }
+    if schema_repaired {
+        notes.push("已自动修复失效的 schema_list".to_string());
+    }
+    if notes.is_empty() {
+        Ok(format!("已成功还原至备份: {}", snapshot_id))
+    } else {
+        Ok(format!("已成功还原至备份: {}（{}）", snapshot_id, notes.join("，")))
+    }
 }
 
 pub fn compare_diff(user_dir: &str, snapshot_id: &str) -> Vec<DiffItem> {

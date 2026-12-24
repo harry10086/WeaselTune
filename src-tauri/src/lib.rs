@@ -97,8 +97,26 @@ fn list_backup_snapshots(user_dir: String) -> Vec<BackupSnapshot> {
 }
 
 #[tauri::command]
-fn restore_backup_snapshot(user_dir: String, snapshot_id: String) -> Result<String, String> {
-    restore_snapshot(&user_dir, &snapshot_id)
+async fn restore_backup_snapshot(
+    user_dir: String,
+    snapshot_id: String,
+    auto_deploy: Option<bool>,
+) -> Result<String, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let msg = restore_snapshot(&user_dir, &snapshot_id)?;
+        if auto_deploy.unwrap_or(true) {
+            let dep = trigger_deploy(None);
+            if dep.success {
+                Ok(format!("{}，并已自动重新部署生效", msg))
+            } else {
+                Ok(format!("{}（自动重新部署提示：{}）", msg, dep.message))
+            }
+        } else {
+            Ok(msg)
+        }
+    })
+    .await
+    .map_err(|e| format!("执行备份恢复任务失败: {}", e))?
 }
 
 #[tauri::command]
@@ -2024,6 +2042,82 @@ GPT模型\tgpt mo xing\t100
         patcher::save_unified_config(u_str, cfg).unwrap();
         let reloaded = patcher::load_unified_config(u_str);
         assert!(reloaded.key_bindings.page_up_down_keys.is_empty(), "全部取消后重载仍应为空");
+
+        let _ = std::fs::remove_dir_all(&temp_dir);
+    }
+
+    #[test]
+    fn test_weasel_lossless_merge_and_backup_restore_heal() {
+        let temp_dir = std::env::temp_dir().join(format!(
+            "weaseltune_test_issue9_backup_{}",
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let _ = std::fs::remove_dir_all(&temp_dir);
+        std::fs::create_dir_all(&temp_dir).unwrap();
+        let u_str = temp_dir.to_str().unwrap();
+
+        // 1. 模拟小狼毫 0.18.0 在 weasel.custom.yaml 中写入了 WeaselTune 未接管的键 + 独立暗色皮肤 + 扩展配色子字段 + 托盘图标
+        std::fs::write(
+            temp_dir.join("weasel.custom.yaml"),
+            r#"patch:
+  "style/color_scheme": "wechat_green"
+  "style/color_scheme_dark": "nord"
+  "style/display_tray_icon": true
+  "style/antialias_mode": "cleartype"
+  "style/mark_text": "▎"
+  "style/layout/hilite_padding": 4
+  "preset_color_schemes/wechat_green/candidate_back_color": 0xfff8f8f8
+  "preset_color_schemes/wechat_green/hilited_label_color": 0xff00aa00
+  "preset_color_schemes/deleted_skin/candidate_back_color": 0xff112233
+"#,
+        )
+        .unwrap();
+        std::fs::write(
+            temp_dir.join("wanxiang.schema.yaml"),
+            "schema:\n  schema_id: wanxiang\n  name: 万象拼音\n",
+        )
+        .unwrap();
+
+        let mut cfg = patcher::load_unified_config(u_str);
+        assert_eq!(cfg.style.color_scheme_dark.as_deref(), Some("nord"));
+        assert!(cfg.style.display_tray_icon, "应读取磁盘上已开启的 display_tray_icon");
+        // 模拟用户删除了 deleted_skin（只保留 wechat_green）
+        cfg.preset_schemes.retain(|s| s.id != "deleted_skin");
+        cfg.style.color_scheme = "aqua".to_string();
+        cfg.style.color_scheme_dark = None; // 未传时也应保留磁盘原暗色皮肤
+        patcher::save_unified_config(u_str, cfg).unwrap();
+
+        let saved_weasel = std::fs::read_to_string(temp_dir.join("weasel.custom.yaml")).unwrap();
+        patcher::validate_yaml(&saved_weasel, "weasel.custom.yaml").unwrap();
+        assert!(saved_weasel.contains("\"style/color_scheme\": \"aqua\""));
+        assert!(saved_weasel.contains("\"style/color_scheme_dark\": \"nord\""));
+        assert!(saved_weasel.contains("\"style/display_tray_icon\": true"), "不应硬编码覆盖 display_tray_icon 为 false");
+        assert!(saved_weasel.contains("style/antialias_mode"));
+        assert!(saved_weasel.contains("style/mark_text"));
+        assert!(saved_weasel.contains("style/layout/hilite_padding"));
+        assert!(saved_weasel.contains("preset_color_schemes/wechat_green/candidate_back_color"));
+        assert!(saved_weasel.contains("preset_color_schemes/wechat_green/hilited_label_color"));
+        assert!(!saved_weasel.contains("deleted_skin"), "已删除皮肤的扩展字段不应被复活");
+
+        // 2. 模拟旧备份快照包含已删除的 rime_ice，恢复后应自动修复为磁盘上存在的 wanxiang
+        let snap_id = "20261201_000000_old_ice";
+        let snap_dir = backup::get_backups_dir(u_str).join(snap_id);
+        std::fs::create_dir_all(&snap_dir).unwrap();
+        std::fs::write(
+            snap_dir.join("default.custom.yaml"),
+            "patch:\n  schema_list:\n    - schema: rime_ice\n",
+        )
+        .unwrap();
+
+        let restore_msg = backup::restore_snapshot(u_str, snap_id).unwrap();
+        assert!(restore_msg.contains("schema_list"), "应提示已自动修复 schema_list: {}", restore_msg);
+        let restored_def = std::fs::read_to_string(temp_dir.join("default.custom.yaml")).unwrap();
+        patcher::validate_yaml(&restored_def, "default.custom.yaml").unwrap();
+        assert!(restored_def.contains("wanxiang"));
+        assert!(!restored_def.contains("rime_ice"));
 
         let _ = std::fs::remove_dir_all(&temp_dir);
     }

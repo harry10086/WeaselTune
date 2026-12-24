@@ -5446,6 +5446,110 @@ pub fn save_unified_config(user_dir: &str, config: UnifiedFullConfig) -> Result<
         fs::create_dir_all(u_path).map_err(|e| e.to_string())?;
     }
 
+    // 读取原有 weasel.custom.yaml 中 WeaselTune 未接管的未知 patch 键（如小狼毫 0.18+ 新增的皮肤/布局设置），保存时无损保留
+    let existing_weasel_path = u_path.join("weasel.custom.yaml");
+    let mut preserved_weasel_entries: Vec<(String, serde_yaml::Value)> = Vec::new();
+    let mut disk_color_scheme_dark: Option<String> = None;
+    if existing_weasel_path.exists() {
+        if let Ok(raw) = fs::read_to_string(&existing_weasel_path) {
+            if let Ok(val) = serde_yaml::from_str::<serde_yaml::Value>(&raw) {
+                if let Some(patch_map) = val.get("patch").and_then(|p| p.as_mapping()) {
+                    let managed_keys: std::collections::HashSet<&str> = [
+                        "style/horizontal",
+                        "style/page_size",
+                        "style/color_scheme",
+                        "style/color_scheme_dark",
+                        "style/font_face",
+                        "style/font_point",
+                        "style/comment_font_face",
+                        "style/comment_font_point",
+                        "style/label_font_face",
+                        "style/label_font_point",
+                        "style/layout/margin_x",
+                        "style/layout/margin_y",
+                        "style/layout/spacing",
+                        "style/layout/candidate_spacing",
+                        "style/layout/hilited_corner_radius",
+                        "style/layout/round_corner",
+                        "style/layout/corner_radius",
+                        "style/layout/border_width",
+                        "style/layout/border",
+                        "style/layout/shadow_radius",
+                        "style/corner_radius",
+                        "style/hilited_corner_radius",
+                        "style/border_width",
+                        "style/margin_x",
+                        "style/margin_y",
+                        "style/spacing",
+                        "style/candidate_spacing",
+                        "style/shadow_radius",
+                        "style/inline_preedit",
+                        "style/display_tray_icon",
+                        "show_notifications",
+                        "global_ascii",
+                        "style",
+                        "app_options",
+                        "preset_color_schemes",
+                    ]
+                    .into_iter()
+                    .collect();
+
+                    let managed_scheme_fields: std::collections::HashSet<&str> = [
+                        "name",
+                        "author",
+                        "color_format",
+                        "back_color",
+                        "text_color",
+                        "label_color",
+                        "candidate_text_color",
+                        "hilited_text_color",
+                        "hilited_back_color",
+                        "hilited_candidate_text_color",
+                        "hilited_candidate_back_color",
+                        "hilited_comment_text_color",
+                        "hilited_mark_color",
+                        "shadow_color",
+                        "border_color",
+                        "comment_text_color",
+                    ]
+                    .into_iter()
+                    .collect();
+                    let active_scheme_ids: std::collections::HashSet<&str> = config
+                        .preset_schemes
+                        .iter()
+                        .map(|s| s.id.as_str())
+                        .collect();
+
+                    for (k, v) in patch_map {
+                        let Some(ks) = k.as_str() else { continue };
+                        if ks == "style/color_scheme_dark" {
+                            if let Some(s) = v.as_str() {
+                                if !s.trim().is_empty() {
+                                    disk_color_scheme_dark = Some(s.to_string());
+                                }
+                            }
+                            continue;
+                        }
+                        if let Some(rest) = ks.strip_prefix("preset_color_schemes/") {
+                            let parts: Vec<&str> = rest.split('/').collect();
+                            if parts.len() >= 2
+                                && active_scheme_ids.contains(parts[0])
+                                && !managed_scheme_fields.contains(parts[1])
+                            {
+                                preserved_weasel_entries.push((ks.to_string(), v.clone()));
+                            }
+                            continue;
+                        }
+                        if managed_keys.contains(ks) || ks.starts_with("app_options/") {
+                            continue;
+                        }
+                        preserved_weasel_entries.push((ks.to_string(), v.clone()));
+                    }
+                }
+            }
+        }
+    }
+
     // 1. 保存 weasel.custom.yaml
     let mut weasel_yaml = String::new();
     weasel_yaml.push_str("# WeaselTune 生成的定制外观与应用补丁\n");
@@ -5454,7 +5558,13 @@ pub fn save_unified_config(user_dir: &str, config: UnifiedFullConfig) -> Result<
     weasel_yaml.push_str(&format!("  \"style/horizontal\": {}\n", config.style.horizontal));
     weasel_yaml.push_str(&format!("  \"style/page_size\": {}\n", config.style.page_size));
     weasel_yaml.push_str(&format!("  \"style/color_scheme\": \"{}\"\n", yaml_escape_str(&config.style.color_scheme)));
-    if let Some(dark) = &config.style.color_scheme_dark {
+    let effective_dark = config
+        .style
+        .color_scheme_dark
+        .as_deref()
+        .filter(|s| !s.trim().is_empty())
+        .or(disk_color_scheme_dark.as_deref());
+    if let Some(dark) = effective_dark {
         weasel_yaml.push_str(&format!("  \"style/color_scheme_dark\": \"{}\"\n", yaml_escape_str(dark)));
     }
     weasel_yaml.push_str(&format!("  \"style/font_face\": \"{}\"\n", yaml_escape_str(&config.style.font_face)));
@@ -5499,8 +5609,7 @@ pub fn save_unified_config(user_dir: &str, config: UnifiedFullConfig) -> Result<
     weasel_yaml.push_str(&format!("  \"style/inline_preedit\": {}\n", config.style.inline_preedit));
 
     weasel_yaml.push_str("\n  # 小狼毫系统集成设置\n");
-    // 不再向系统注入托盘图标，避免托盘区多出一个相同图标
-    weasel_yaml.push_str("  \"style/display_tray_icon\": false\n");
+    weasel_yaml.push_str(&format!("  \"style/display_tray_icon\": {}\n", config.style.display_tray_icon));
     weasel_yaml.push_str(&format!("  \"show_notifications\": {}\n", config.style.show_notifications));
     weasel_yaml.push_str(&format!("  \"global_ascii\": {}\n", config.style.global_ascii));
 
@@ -5574,6 +5683,24 @@ pub fn save_unified_config(user_dir: &str, config: UnifiedFullConfig) -> Result<
 
             weasel_yaml.push_str(&format!("  \"preset_color_schemes/{}/border_color\": {}\n", sid, to_weasel_hex_formatted(&curr.border_color, fmt)));
             weasel_yaml.push_str(&format!("  \"preset_color_schemes/{}/comment_text_color\": {}\n", sid, to_weasel_hex_formatted(&curr.comment_text_color, fmt)));
+        }
+    }
+
+    if !preserved_weasel_entries.is_empty() {
+        weasel_yaml.push_str("\n  # 保留原 weasel.custom.yaml 中的其他设置（如小狼毫 0.18+ 新增选项）\n");
+        for (pk, pv) in preserved_weasel_entries {
+            let mut single = serde_yaml::Mapping::new();
+            single.insert(serde_yaml::Value::String(pk), pv);
+            if let Ok(rendered) = serde_yaml::to_string(&serde_yaml::Value::Mapping(single)) {
+                for line in rendered.lines() {
+                    if line == "---" || line == "..." || line.trim().is_empty() {
+                        continue;
+                    }
+                    weasel_yaml.push_str("  ");
+                    weasel_yaml.push_str(line);
+                    weasel_yaml.push('\n');
+                }
+            }
         }
     }
 
