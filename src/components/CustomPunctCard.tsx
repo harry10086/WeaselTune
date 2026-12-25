@@ -127,7 +127,7 @@ export const CustomPunctCard: React.FC<CustomPunctCardProps> = ({ rules, onChang
         <code className="mono" style={{ color: '#38bdf8' }}>full_shape/+</code>）无损覆写指定标点按键，
         无需复制整份 <code className="mono">default.yaml</code>，自动同步至所有启用方案且部署永不丢失。
         支持 <code className="mono">=</code>、<code className="mono">+</code>、<code className="mono">/</code> 等全部符号键；多个候选请用竖线 <code className="mono">|</code> 分隔（例如 <code className="mono">……|…</code>）。
-        <strong style={{ color: '#fbbf24' }}>仅在中文输入模式下生效</strong>（英文模式下直接输出原始按键；若开启了 <code className="mono">- / =</code> 翻页，在弹出候选词时按 <code className="mono">=</code> 优先翻页，非选词状态下才触发此标点映射）。
+        <strong style={{ color: '#fbbf24' }}>仅在中文输入 + 中文标点模式下生效</strong>（英文输入模式或英文标点模式 <code className="mono">ascii_punct</code> 下均直接输出原始按键；若开启了 <code className="mono">- / =</code> 翻页，在弹出候选词时按 <code className="mono">=</code> 优先翻页，非选词状态下才触发此标点映射）。
       </p>
 
       {/* 快捷预设 */}

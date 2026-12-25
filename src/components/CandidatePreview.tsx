@@ -5,12 +5,14 @@ interface CandidatePreviewProps {
   styleConfig: WeaselStyleConfig;
   activeScheme?: ColorSchemeItem;
   toggles?: RimeIceToggles;
+  activeSchemaId?: string;
 }
 
 export const CandidatePreview: React.FC<CandidatePreviewProps> = ({
   styleConfig,
   activeScheme,
   toggles,
+  activeSchemaId,
 }) => {
   const currentScheme: ColorSchemeItem = activeScheme || {
     id: 'default',
@@ -26,8 +28,19 @@ export const CandidatePreview: React.FC<CandidatePreviewProps> = ({
     comment_text_color: '#D08770',
   };
 
-  const showSpelling = toggles !== undefined ? Boolean(toggles.spelling_hints) : true;
-  const showDictComment = !showSpelling && Boolean(toggles?.dict_comment_chinese_to_english || toggles?.chinese_english);
+  const schemaId = (activeSchemaId || 'rime_ice').toLowerCase();
+  const isWanxiang = schemaId.includes('wanxiang');
+  const isFrost = schemaId.includes('frost');
+  const isMint = schemaId.includes('mint');
+
+  const showSpelling = toggles !== undefined ? Boolean(toggles.spelling_hints) : false;
+  const showDictComment = isWanxiang
+    ? Boolean(toggles?.chinese_english)
+    : isFrost
+      ? !showSpelling && Boolean(toggles?.chinese_english)
+      : isMint
+        ? false
+        : !showSpelling && Boolean(toggles?.dict_comment_chinese_to_english);
 
   const candidates = [
     { num: 1, text: '雾凇', comment: showSpelling ? 'wù sōng' : (showDictComment ? 'rime; frost' : '') },

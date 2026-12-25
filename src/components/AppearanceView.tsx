@@ -31,6 +31,7 @@ interface AppearanceViewProps {
   presetSchemes: ColorSchemeItem[];
   defaultSchemes?: ColorSchemeItem[];
   toggles?: RimeIceToggles;
+  activeSchemaId?: string;
   onChange: (newStyle: WeaselStyleConfig) => void;
   onSchemeChange: (updatedScheme: ColorSchemeItem) => void;
   onSchemeDelete?: (schemeId: string) => void;
@@ -41,6 +42,7 @@ export const AppearanceView: React.FC<AppearanceViewProps> = ({
   presetSchemes,
   defaultSchemes = [],
   toggles,
+  activeSchemaId,
   onChange,
   onSchemeChange,
   onSchemeDelete,
@@ -429,7 +431,12 @@ hilited_candidate_label_color: 0xFFD9F99D`;
       </div>
 
       {/* 实时渲染预览区 (所见即所得，颜色调整立刻生效) */}
-      <CandidatePreview styleConfig={styleConfig} activeScheme={currentScheme} toggles={toggles} />
+      <CandidatePreview
+        styleConfig={styleConfig}
+        activeScheme={currentScheme}
+        toggles={toggles}
+        activeSchemaId={activeSchemaId}
+      />
 
       {/* 选项配置面板 */}
       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(340px, 1fr))', gap: '18px' }}>

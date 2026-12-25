@@ -3008,9 +3008,9 @@ pub fn detect_schema_features(user_dir: &str, schema_id: &str) -> Vec<SchemeFeat
             category: "assist".to_string(),
         });
         features.push(SchemeFeatureItem {
-            trigger: "/zrm / /flypy / /mspy / /pinyin / /wx".to_string(),
+            trigger: "/zrm / /flypy / /mspy / /pinyin".to_string(),
             name: "输入代码即时切换双拼/全拼方案 (万象特色)".to_string(),
-            description: "无需进入 Rime 菜单，在任意输入窗口直接输入方案代号即可秒级无缝切换双拼布局或全拼。".to_string(),
+            description: "无需进入 Rime 菜单，在任意输入窗口直接输入方案代号（如 /zrm、/flypy、/mspy、/pinyin）即可切换双拼布局或全拼（仅 Base / Pro 版内置 set_input_types Lua）。注意：/wx 为查看万象版本号指令。".to_string(),
             example: "输入 /flypy ➔ 切为小鹤双拼；输入 /zrm ➔ 切为自然码；输入 /pinyin ➔ 切为全拼".to_string(),
             category: "tools".to_string(),
         });
@@ -4627,8 +4627,10 @@ pub fn get_schema_toggles_and_fuzzy(user_dir: &str, schema_id: &str) -> SchemaSt
                 if let Some(b) = detect_any_switch(&val, &["emoji", "emoji_suggestion"]) {
                     toggles.emoji = b;
                 }
-                if let Some(b) = detect_spelling_hints_from_val(&val) {
-                    toggles.spelling_hints = b;
+                if !schema_id.starts_with("wanxiang") {
+                    if let Some(b) = detect_spelling_hints_from_val(&val) {
+                        toggles.spelling_hints = b;
+                    }
                 }
                 if let Some(b) = detect_switch_reset(&val, "chinese_english") { toggles.chinese_english = b; }
                 if let Some(b) = detect_switch_reset(&val, "mars") { toggles.mars = b; }
@@ -4688,7 +4690,9 @@ pub fn get_schema_toggles_and_fuzzy(user_dir: &str, schema_id: &str) -> SchemaSt
                 if let Some(b) = detect_schema_switch_state(&val, user_dir, schema_id, &["super_tips"]) { toggles.super_tips = b; }
                 if let Some(b) = detect_schema_switch_state(&val, user_dir, schema_id, &["charset_filter"]) { toggles.charset_filter = b; }
                 if let Some(b) = detect_schema_switch_state(&val, user_dir, schema_id, &["abbrev"]) { toggles.abbrev = b; }
-                if let Some(b) = detect_spelling_hints_from_val(&val) { toggles.spelling_hints = b; }
+                if !schema_id.starts_with("wanxiang") {
+                    if let Some(b) = detect_spelling_hints_from_val(&val) { toggles.spelling_hints = b; }
+                }
                 if let Some(b) = detect_schema_switch_state(&val, user_dir, schema_id, &["tone_hint"]) {
                     toggles.spelling_hints = b;
                 }
@@ -5196,7 +5200,9 @@ pub fn load_unified_config(user_dir: &str) -> UnifiedFullConfig {
                     if let Some(b) = detect_switch_reset(&val, "super_tips") { rime_ice_toggles.super_tips = b; }
                     if let Some(b) = detect_switch_reset(&val, "charset_filter") { rime_ice_toggles.charset_filter = b; }
                     if let Some(b) = detect_switch_reset(&val, "abbrev") { rime_ice_toggles.abbrev = b; }
-                    if let Some(b) = detect_spelling_hints_from_val(&val) { rime_ice_toggles.spelling_hints = b; }
+                    if !sid.starts_with("wanxiang") {
+                        if let Some(b) = detect_spelling_hints_from_val(&val) { rime_ice_toggles.spelling_hints = b; }
+                    }
                     if let Some(b) = detect_switch_reset(&val, "dict_comment") { rime_ice_toggles.dict_comment = b; }
                     detect_sorting_and_pin_from_val(&val, &mut rime_ice_toggles, &mut has_custom_pin, false);
                 }
@@ -5238,7 +5244,9 @@ pub fn load_unified_config(user_dir: &str) -> UnifiedFullConfig {
                     if let Some(b) = detect_schema_switch_state(&val, user_dir, sid, &["super_tips"]) { rime_ice_toggles.super_tips = b; }
                     if let Some(b) = detect_schema_switch_state(&val, user_dir, sid, &["charset_filter"]) { rime_ice_toggles.charset_filter = b; }
                     if let Some(b) = detect_schema_switch_state(&val, user_dir, sid, &["abbrev"]) { rime_ice_toggles.abbrev = b; }
-                    if let Some(b) = detect_spelling_hints_from_val(&val) { rime_ice_toggles.spelling_hints = b; }
+                    if !sid.starts_with("wanxiang") {
+                        if let Some(b) = detect_spelling_hints_from_val(&val) { rime_ice_toggles.spelling_hints = b; }
+                    }
                     if let Some(b) = detect_schema_switch_state(&val, user_dir, sid, &["tone_hint"]) {
                         rime_ice_toggles.spelling_hints = b;
                     }
@@ -5440,7 +5448,9 @@ pub fn load_unified_config(user_dir: &str) -> UnifiedFullConfig {
     }
 }
 
-pub fn save_unified_config(user_dir: &str, config: UnifiedFullConfig) -> Result<(), String> {
+/// 仅保存 weasel.custom.yaml（外观、暗色皮肤、字体、布局与 app_options），
+/// 不触碰 default.custom.yaml 或任何方案的 *.custom.yaml（避免改皮肤时意外覆盖万象等方案的开关/注音状态）
+pub fn save_weasel_config(user_dir: &str, config: &UnifiedFullConfig) -> Result<(), String> {
     let u_path = Path::new(user_dir);
     if !u_path.exists() {
         fs::create_dir_all(u_path).map_err(|e| e.to_string())?;
@@ -5707,6 +5717,17 @@ pub fn save_unified_config(user_dir: &str, config: UnifiedFullConfig) -> Result<
     validate_yaml(&weasel_yaml, "weasel.custom.yaml")?;
     fs::write(u_path.join("weasel.custom.yaml"), weasel_yaml)
         .map_err(|e| format!("写入 weasel.custom.yaml 失败: {}", e))?;
+    Ok(())
+}
+
+pub fn save_unified_config(user_dir: &str, config: UnifiedFullConfig) -> Result<(), String> {
+    let u_path = Path::new(user_dir);
+    if !u_path.exists() {
+        fs::create_dir_all(u_path).map_err(|e| e.to_string())?;
+    }
+
+    // 1. 保存 weasel.custom.yaml
+    save_weasel_config(user_dir, &config)?;
 
     // 持久化自定义标点映射、自定义 Lua 挂载元数据与诗Emoji偏好，避免保存部署时丢失
     {
@@ -5861,7 +5882,7 @@ pub fn save_unified_config(user_dir: &str, config: UnifiedFullConfig) -> Result<
     if !fuzzy_rules.is_empty() {
         fuzzy_yaml_block.push_str("\n  # 拼音运算与模糊音补丁\n");
         fuzzy_yaml_block.push_str("  \"speller/algebra/+\":\n");
-        for r in fuzzy_rules {
+        for r in &fuzzy_rules {
             fuzzy_yaml_block.push_str(&format!("    - \"{}\"\n", r));
         }
     }
@@ -6384,6 +6405,58 @@ pub fn save_unified_config(user_dir: &str, config: UnifiedFullConfig) -> Result<
     for wx_id in &wx_ids {
         let wx_schema = u_path.join(format!("{}.schema.yaml", wx_id));
         if wx_schema.exists() || config.schemas.iter().any(|s| s.enabled && s.id == *wx_id) {
+            // 保留原万象 .custom.yaml 中的 speller/algebra（含 wanxiang_algebra:/... 规则）；
+            // 若原 .custom.yaml 缺失该规则，则自动从本机 <wx_id>.schema.yaml 补种，
+            // 确保万象内置的 /zrm、/flypy、/mspy、/pinyin、/jjf、/zjf 等即时切换指令始终可用
+            let existing_wx_custom = u_path.join(format!("{}.custom.yaml", wx_id));
+            let mut preserved_wx_algebra: Vec<String> = Vec::new();
+            let extract_wx_algebra_from_node = |node: &serde_yaml::Value, out: &mut Vec<String>| {
+                let seq_opt = node.as_sequence().or_else(|| {
+                    node.as_mapping()
+                        .and_then(|m| m.get(&serde_yaml::Value::String("__patch".to_string())))
+                        .and_then(|v| v.as_sequence())
+                });
+                let Some(seq) = seq_opt else {
+                    return;
+                };
+                let has_wx_ref = seq.iter().any(|item| {
+                    item.as_str()
+                        .map(|s| s.contains("wanxiang_algebra:/"))
+                        .unwrap_or(false)
+                });
+                if has_wx_ref {
+                    for item in seq {
+                        if let Some(s) = item.as_str() {
+                            if s.contains("wanxiang_algebra:/") && !out.contains(&s.to_string()) {
+                                out.push(s.to_string());
+                            }
+                        }
+                    }
+                }
+            };
+            if existing_wx_custom.exists() {
+                if let Ok(raw) = fs::read_to_string(&existing_wx_custom) {
+                    if let Ok(val) = serde_yaml::from_str::<serde_yaml::Value>(&raw) {
+                        if let Some(patch_map) = val.get("patch").and_then(|p| p.as_mapping()) {
+                            for key in &["speller/algebra", "speller/algebra/__patch", "speller/algebra/+"] {
+                                if let Some(node) = patch_map.get(&serde_yaml::Value::String((*key).to_string())) {
+                                    extract_wx_algebra_from_node(node, &mut preserved_wx_algebra);
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            if preserved_wx_algebra.is_empty() && wx_schema.exists() {
+                if let Ok(raw) = fs::read_to_string(&wx_schema) {
+                    if let Ok(val) = serde_yaml::from_str::<serde_yaml::Value>(&raw) {
+                        if let Some(node) = val.get("speller").and_then(|sp| sp.get("algebra")) {
+                            extract_wx_algebra_from_node(node, &mut preserved_wx_algebra);
+                        }
+                    }
+                }
+            }
+
             let mut wx_yaml = String::new();
             wx_yaml.push_str("# WeaselTune 生成的万象拼音专属定制补丁\n");
             wx_yaml.push_str("patch:\n");
@@ -6437,7 +6510,17 @@ pub fn save_unified_config(user_dir: &str, config: UnifiedFullConfig) -> Result<
             }
             append_switch_resets(&mut wx_yaml, &resets);
 
-            if !is_non_full_pinyin_schema(wx_id) {
+            let wx_is_non_full_pinyin = !preserved_wx_algebra.is_empty()
+                && !preserved_wx_algebra.iter().any(|s| s.contains("全拼"));
+            if !preserved_wx_algebra.is_empty() {
+                wx_yaml.push_str("\n  # 保留万象方案布局与辅助码规则（支持 /zrm、/flypy、/mspy、/pinyin、/jjf、/zjf 等指令切换）\n");
+                wx_yaml.push_str("  speller/algebra:\n");
+                wx_yaml.push_str("    __patch:\n");
+                for line in &preserved_wx_algebra {
+                    wx_yaml.push_str(&format!("      - {}\n", line));
+                }
+            }
+            if !is_non_full_pinyin_schema(wx_id) && !wx_is_non_full_pinyin {
                 wx_yaml.push_str(&fuzzy_yaml_block);
             }
             wx_yaml.push_str(&build_effective_page_keys_yaml(user_dir, wx_id, &config.key_bindings.page_up_down_keys));
