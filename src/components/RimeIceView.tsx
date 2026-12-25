@@ -339,17 +339,30 @@ export const RimeIceView: React.FC<RimeIceViewProps> = ({
     if (!isWanxiang) {
       if (partial.spelling_hints === true) {
         next.dict_comment_chinese_to_english = false;
+        next.dict_comment_chinese_to_japanese = false;
         next.dict_comment_english_to_chinese = false;
         next.chinese_english = false;
-        showNotice('已开启候选词旁拼音标注（已自动互斥关闭中英文释义）');
+        showNotice('已开启候选词旁拼音标注（已自动互斥关闭词典释义）');
       } else if (
         partial.dict_comment_chinese_to_english === true ||
+        partial.dict_comment_chinese_to_japanese === true ||
         partial.dict_comment_english_to_chinese === true ||
         partial.chinese_english === true
       ) {
+        const notices: string[] = [];
         if (next.spelling_hints) {
           next.spelling_hints = false;
-          showNotice('已开启中英文释义（已自动互斥关闭候选词旁拼音标注）');
+          notices.push('已自动互斥关闭候选词旁拼音标注');
+        }
+        if (partial.dict_comment_chinese_to_english === true && toggles.dict_comment_chinese_to_japanese) {
+          next.dict_comment_chinese_to_japanese = false;
+          notices.push('已自动互斥关闭中译日');
+        } else if (partial.dict_comment_chinese_to_japanese === true && toggles.dict_comment_chinese_to_english) {
+          next.dict_comment_chinese_to_english = false;
+          notices.push('已自动互斥关闭中译英');
+        }
+        if (notices.length > 0) {
+          showNotice(`已开启词典释义（${notices.join('，')}）`);
         }
       }
     }
@@ -1475,10 +1488,10 @@ export const RimeIceView: React.FC<RimeIceViewProps> = ({
         <div className="glass-panel" style={{ padding: '24px', borderRadius: '16px' }}>
           <div style={{ display: 'flex', alignItems: 'center', gap: '10px', fontSize: '17px', fontWeight: 700, color: 'var(--text-main)', marginBottom: '8px' }}>
             <BookMarked size={20} color="#34d399" />
-            <span>中英双向词典释义滤镜（Lua 增强）</span>
+            <span>中英日词典释义滤镜（Lua 增强）</span>
           </div>
           <p style={{ fontSize: '13px', color: 'var(--text-muted)', marginBottom: '14px' }}>
-            在候选框右侧直接展示汉译英（CC-CEDICT）或英译汉（ECDICT）词条释义。
+            在候选框右侧展示汉译英（CC-CEDICT）、汉译日（青简日语释义表，与中译英互斥）或英译汉（ECDICT）词条释义。
           </p>
           {Boolean(toggles.spelling_hints) && (
             <div style={{ marginBottom: '16px', padding: '10px 14px', borderRadius: '10px', backgroundColor: 'rgba(251, 191, 36, 0.12)', border: '1px solid rgba(251, 191, 36, 0.3)', color: '#fbbf24', fontSize: '12px', display: 'flex', alignItems: 'center', gap: '8px' }}>
@@ -1486,22 +1499,66 @@ export const RimeIceView: React.FC<RimeIceViewProps> = ({
             </div>
           )}
 
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(280px, 1fr))', gap: '14px', alignItems: 'stretch' }}>
-            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '12px', padding: '14px 16px', borderRadius: '10px', backgroundColor: 'var(--bg-tertiary)', border: '1px solid var(--border)', minWidth: 0 }}>
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: '14px', alignItems: 'stretch' }}>
+            {/* 左上：中文候选释义方向（关闭 / 中→英 / 中→日 三选一分段开关） */}
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '12px', padding: '14px 16px', borderRadius: '10px', backgroundColor: 'var(--bg-tertiary)', border: '1px solid var(--border)', minWidth: 0 }}>
               <div style={{ minWidth: 0 }}>
-                <div style={{ fontSize: '14px', fontWeight: 700, color: 'var(--text-main)', marginBottom: '2px' }}>中文 → 英文释义</div>
-                <div style={{ fontSize: '12px', color: 'var(--text-dim)' }}>打汉字候选时展示对应英文</div>
+                <div style={{ fontSize: '14px', fontWeight: 700, color: 'var(--text-main)', marginBottom: '2px' }}>中文候选释义</div>
+                <div style={{ fontSize: '12px', color: 'var(--text-dim)' }}>打汉字时展示英文或日语（互斥）</div>
               </div>
-              <label className="toggle-switch" style={{ flexShrink: 0 }}>
-                <input
-                  type="checkbox"
-                  checked={toggles.dict_comment_chinese_to_english}
-                  onChange={(e) => updateToggles({ dict_comment_chinese_to_english: e.target.checked })}
-                />
-                <span className="slider"></span>
-              </label>
+              <div
+                style={{
+                  display: 'inline-flex',
+                  padding: '3px',
+                  borderRadius: '8px',
+                  backgroundColor: 'var(--bg-primary)',
+                  border: '1px solid var(--border)',
+                  gap: '2px',
+                  flexShrink: 0,
+                }}
+              >
+                {[
+                  { id: 'off', label: '关闭', color: 'var(--text-main)', bg: 'var(--bg-elevated)' },
+                  { id: 'en', label: '中→英', color: '#38bdf8', bg: 'rgba(56, 189, 248, 0.2)' },
+                  { id: 'ja', label: '中→日', color: '#fb923c', bg: 'rgba(251, 146, 60, 0.2)' },
+                ].map((opt) => {
+                  const activeMode = toggles.dict_comment_chinese_to_japanese
+                    ? 'ja'
+                    : toggles.dict_comment_chinese_to_english
+                      ? 'en'
+                      : 'off';
+                  const isActive = activeMode === opt.id;
+                  return (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      onClick={() =>
+                        updateToggles({
+                          dict_comment_chinese_to_english: opt.id === 'en',
+                          dict_comment_chinese_to_japanese: opt.id === 'ja',
+                        })
+                      }
+                      style={{
+                        padding: '5px 12px',
+                        borderRadius: '6px',
+                        border: 'none',
+                        fontSize: '12px',
+                        fontWeight: isActive ? 700 : 500,
+                        cursor: 'pointer',
+                        backgroundColor: isActive ? opt.bg : 'transparent',
+                        color: isActive ? opt.color : 'var(--text-dim)',
+                        whiteSpace: 'nowrap',
+                        transition: 'all 0.15s ease',
+                      }}
+                    >
+                      {opt.label}
+                    </button>
+                  );
+                })}
+              </div>
             </div>
 
+            {/* 右上：英文 → 中文释义 */}
             <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '12px', padding: '14px 16px', borderRadius: '10px', backgroundColor: 'var(--bg-tertiary)', border: '1px solid var(--border)', minWidth: 0 }}>
               <div style={{ minWidth: 0 }}>
                 <div style={{ fontSize: '14px', fontWeight: 700, color: 'var(--text-main)', marginBottom: '2px' }}>英文 → 中文释义</div>
@@ -1517,6 +1574,7 @@ export const RimeIceView: React.FC<RimeIceViewProps> = ({
               </label>
             </div>
 
+            {/* 左下：单条候选显示最大释义项数 */}
             <div style={{ display: 'flex', flexDirection: 'column', justifyContent: 'center', padding: '14px 16px', borderRadius: '10px', backgroundColor: 'var(--bg-tertiary)', border: '1px solid var(--border)', minWidth: 0 }}>
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px', marginBottom: '8px' }}>
                 <span style={{ fontSize: '13px', color: 'var(--text-muted)' }}>单条候选显示最大释义项数</span>
@@ -1532,6 +1590,7 @@ export const RimeIceView: React.FC<RimeIceViewProps> = ({
               />
             </div>
 
+            {/* 右下：释义文字最大字符上限 */}
             <div style={{ display: 'flex', flexDirection: 'column', justifyContent: 'center', padding: '14px 16px', borderRadius: '10px', backgroundColor: 'var(--bg-tertiary)', border: '1px solid var(--border)', minWidth: 0 }}>
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px', marginBottom: '8px' }}>
                 <span style={{ fontSize: '13px', color: 'var(--text-muted)' }}>释义文字最大字符上限</span>

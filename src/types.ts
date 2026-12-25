@@ -123,6 +123,7 @@ export interface RimeIceToggles {
   spelling_hints?: boolean;    // 候选词旁注音/拼音显示 (spelling_hints)
   dict_comment: boolean;
   dict_comment_chinese_to_english: boolean;
+  dict_comment_chinese_to_japanese?: boolean;
   dict_comment_english_to_chinese: boolean;
   dict_comment_max_defs: number;
   dict_comment_max_length: number;

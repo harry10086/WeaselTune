@@ -52,18 +52,25 @@ export const CandidatePreview: React.FC<CandidatePreviewProps> = ({
       : isMint
         ? false
         : !showSpelling && Boolean(toggles?.dict_comment_chinese_to_english);
+  const showJaComment =
+    !isWanxiang &&
+    !isFrost &&
+    !isMint &&
+    !showSpelling &&
+    !showDictComment &&
+    Boolean(toggles?.dict_comment_chinese_to_japanese);
 
   const candidates = [
-    { num: 1, text: '雾凇', comment: showSpelling ? 'wù sōng' : (showDictComment ? 'rime; frost' : '') },
-    { num: 2, text: '务必', comment: showSpelling ? 'wù bì' : (showDictComment ? 'must; surely' : '') },
-    { num: 3, text: '武汉', comment: showSpelling ? 'wǔ hàn' : (showDictComment ? 'Wuhan' : '') },
-    { num: 4, text: '物理', comment: showSpelling ? 'wù lǐ' : (showDictComment ? 'physics' : '') },
-    { num: 5, text: '舞台', comment: showSpelling ? 'wǔ tái' : (showDictComment ? 'stage' : '') },
-    { num: 6, text: '武装', comment: showSpelling ? 'wǔ zhuāng' : (showDictComment ? 'arms; armed' : '') },
-    { num: 7, text: '无线', comment: showSpelling ? 'wú xiàn' : (showDictComment ? 'wireless' : '') },
-    { num: 8, text: '无畏', comment: showSpelling ? 'wú wèi' : (showDictComment ? 'fearless' : '') },
-    { num: 9, text: '无奈', comment: showSpelling ? 'wú nài' : (showDictComment ? 'helpless' : '') },
-    { num: 10, text: '无聊', comment: showSpelling ? 'wú liáo' : (showDictComment ? 'boring' : '') },
+    { num: 1, text: '雾凇', comment: showSpelling ? 'wù sōng' : showJaComment ? 'n. 霧氷|むひょう' : (showDictComment ? 'rime; frost' : '') },
+    { num: 2, text: '务必', comment: showSpelling ? 'wù bì' : showJaComment ? 'adv. 必ず|かならず' : (showDictComment ? 'must; surely' : '') },
+    { num: 3, text: '武汉', comment: showSpelling ? 'wǔ hàn' : showJaComment ? 'n. 武漢|ぶかん' : (showDictComment ? 'Wuhan' : '') },
+    { num: 4, text: '物理', comment: showSpelling ? 'wù lǐ' : showJaComment ? 'n. 物理|ぶつり' : (showDictComment ? 'physics' : '') },
+    { num: 5, text: '舞台', comment: showSpelling ? 'wǔ tái' : showJaComment ? 'n. 舞台|ぶたい' : (showDictComment ? 'stage' : '') },
+    { num: 6, text: '武装', comment: showSpelling ? 'wǔ zhuāng' : showJaComment ? 'n. 武装|ぶそう' : (showDictComment ? 'arms; armed' : '') },
+    { num: 7, text: '无线', comment: showSpelling ? 'wú xiàn' : showJaComment ? 'n. 無線|むせん' : (showDictComment ? 'wireless' : '') },
+    { num: 8, text: '无畏', comment: showSpelling ? 'wú wèi' : showJaComment ? 'adj. 恐れを知らない' : (showDictComment ? 'fearless' : '') },
+    { num: 9, text: '无奈', comment: showSpelling ? 'wú nài' : showJaComment ? 'adj. やむを得ない' : (showDictComment ? 'helpless' : '') },
+    { num: 10, text: '无聊', comment: showSpelling ? 'wú liáo' : showJaComment ? 'adj. 退屈|たいくつ' : (showDictComment ? 'boring' : '') },
   ].slice(0, styleConfig.page_size || 5);
 
   const borderWidth = styleConfig.border_width ?? 0;

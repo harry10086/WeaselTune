@@ -13,7 +13,7 @@ WeaselTune 是一款专为 **小狼毫（Weasel）输入法** 量身定制的现
    - 无论日后如何拉取或更新雾凇拼音最新词库与脚本，您的个人定制配置绝不丢失。
 
 2. **开源拼音方案下载与更新中心（Schema Store & Clean Switch）**：
-   - 内置 5 大主流开源拼音方案与语法模型一键安装与更新：**雾凇拼音 Harry 修改版**（中英互译 + Markdown 词典）、**雾凇拼音官方原版**、**万象拼音**（支持 **Base / Lite / Pure / Pro** 全系列及 9 种 Pro 辅助码可选）、**万象语言模型 (LTS)**（`wanxiang-lts-zh-hans.gram`）、**薄荷拼音**与**白霜拼音**。
+   - 内置 5 大主流开源拼音方案与语法模型一键安装与更新：**雾凇拼音 Harry 修改版**（中英日互译 + Markdown 词典）、**雾凇拼音官方原版**、**万象拼音**（支持 **Base / Lite / Pure / Pro** 全系列及 9 种 Pro 辅助码可选）、**万象语言模型 (LTS)**（`wanxiang-lts-zh-hans.gram`）、**薄荷拼音**与**白霜拼音**。
    - 支持一键检查 GitHub 最新版本/提交、实时下载解压进度条、**GitHub 镜像加速切换**（直连 / `ghfast.top` / `gh-proxy.com` / 自定义前缀）以及雾凇 Harry 版与原版内容指纹精准互斥识别。
    - 精确追踪每个方案释放的文件清单，支持 **一键卸载方案** 与 **「干净切换」模式**（安装新方案前自动清理旧方案文件，同时严密保护 `*.custom.yaml`、`custom_phrase.txt`、`*.userdb/` 及共享语言模型）。
 
@@ -21,7 +21,7 @@ WeaselTune 是一款专为 **小狼毫（Weasel）输入法** 量身定制的现
    - 深度拆解 [雾凇拼音 rime-ice](https://github.com/harry10086/rime-ice)（含全拼与 7 大双拼变体），全面适配 [万象拼音](https://github.com/amzxyz/rime-wanxiang)、[薄荷输入法](https://github.com/Mintimate/oh-my-rime) 与 [白霜拼音](https://github.com/gaboolic/rime-frost)。
    - **候选词排序与调频管理面板**：可视化管理特定编码置顶/调序（`pin_cand_filter`）、动态自动调频开关（`translator/enable_user_dict`）、长词优先（`long_word_filter`）及降低英文候选排位（`reduce_english_filter` 三档模式）。
    - **Octagram 上下文语言模型调优**：自动扫描本地 `*.gram` 语法模型，内置万象官方推荐科学配方参数并支持自由微调。
-   - 提供完整全拼模糊音规则开关（自动防御非全拼方案键位污染）、中英双向词典释义滤镜、Emoji 候选、简繁切换、部件拆字（`radical_pinyin`）、英文混输补全（`melt_eng`）及 Markdown 成对符号居中。
+   - 提供完整全拼模糊音规则开关（自动防御非全拼方案键位污染）、中英日词典释义滤镜（支持中译英/中译日互斥切换及英译中）、Emoji 候选、简繁切换、部件拆字（`radical_pinyin`）、英文混输补全（`melt_eng`）及 Markdown 成对符号居中。
 
 4. **无损外挂自定义词典与扩展词库（Lossless Custom Dictionaries）**：
    - 支持一键导入外部 `.dict.yaml`、`txt` 文本词库，或一键新建自定义空词库。
