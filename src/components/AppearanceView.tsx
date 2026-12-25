@@ -59,6 +59,7 @@ export const AppearanceView: React.FC<AppearanceViewProps> = ({
   const [copiedToast, setCopiedToast] = useState(false);
   const [testInputText, setTestInputText] = useState('');
   const [confirmDeleteSchemeId, setConfirmDeleteSchemeId] = useState<string | null>(null);
+  const [isPreviewPinned, setIsPreviewPinned] = useState(true);
 
   // 新建/导入皮肤弹窗状态
   const [showNewModal, setShowNewModal] = useState(false);
@@ -430,18 +431,39 @@ hilited_candidate_label_color: 0xFFD9F99D`;
         )}
       </div>
 
-      {/* 实时渲染预览区 (所见即所得，颜色调整立刻生效) */}
-      <CandidatePreview
-        styleConfig={styleConfig}
-        activeScheme={currentScheme}
-        toggles={toggles}
-        activeSchemaId={activeSchemaId}
-      />
+      {/* 实时渲染预览区 (支持吸顶固定，滚动调整下方设置时始终可见) */}
+      <div
+        style={{
+          position: isPreviewPinned ? 'sticky' : 'static',
+          top: '-28px',
+          zIndex: 30,
+          margin: isPreviewPinned ? '0 -28px' : '0',
+          padding: isPreviewPinned ? '12px 28px 14px' : '0',
+          backgroundColor: isPreviewPinned ? 'var(--bg-primary)' : 'transparent',
+          borderBottom: isPreviewPinned ? '1px solid var(--border)' : 'none',
+          boxShadow: isPreviewPinned ? '0 8px 24px rgba(0, 0, 0, 0.14)' : 'none',
+          transition: 'box-shadow 0.2s ease, border-color 0.2s ease',
+        }}
+      >
+        <CandidatePreview
+          styleConfig={styleConfig}
+          activeScheme={currentScheme}
+          darkScheme={
+            presetSchemes.find(
+              (s) => s.id === (styleConfig.color_scheme_dark || styleConfig.color_scheme)
+            ) || currentScheme
+          }
+          toggles={toggles}
+          activeSchemaId={activeSchemaId}
+          isPinned={isPreviewPinned}
+          onTogglePin={() => setIsPreviewPinned((p) => !p)}
+        />
+      </div>
 
-      {/* 选项配置面板 */}
-      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(340px, 1fr))', gap: '18px' }}>
-        {/* 皮肤与调色盘 */}
-        <div className="glass-panel glow-card" style={{ padding: '22px', borderRadius: '14px', display: 'flex', flexDirection: 'column', gap: '18px' }}>
+      {/* 选项配置面板：顶部全宽皮肤预设与调色盘 + 下方自适应等顶高卡片网格 */}
+      <div style={{ display: 'flex', flexDirection: 'column', gap: '18px' }}>
+        {/* 皮肤与调色盘（全宽横排，紧贴上方实时预览，调色更直观） */}
+        <div className="glass-panel glow-card" style={{ padding: '22px', borderRadius: '14px', display: 'flex', flexDirection: 'column', gap: '16px' }}>
           <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
             <div style={{ display: 'flex', alignItems: 'center', gap: '10px', fontSize: '16px', fontWeight: 700, color: 'var(--text-main)' }}>
               <Palette size={18} color="#38bdf8" />
@@ -473,11 +495,11 @@ hilited_candidate_label_color: 0xFFD9F99D`;
           )}
 
           <div>
-            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '8px' }}>
-              <label style={{ fontSize: '13px', color: 'var(--text-muted)', fontWeight: 600 }}>
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '8px', flexWrap: 'wrap', gap: '8px' }}>
+              <label style={{ fontSize: '13px', color: 'var(--text-muted)', fontWeight: 600, whiteSpace: 'nowrap' }}>
                 选择基础皮肤方案
               </label>
-              <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
                 <button
                   type="button"
                   onClick={handleOpenExportModal}
@@ -485,7 +507,7 @@ hilited_candidate_label_color: 0xFFD9F99D`;
                     display: 'flex',
                     alignItems: 'center',
                     gap: '5px',
-                    padding: '4px 10px',
+                    padding: '5px 12px',
                     borderRadius: '6px',
                     fontSize: '12px',
                     fontWeight: 600,
@@ -494,6 +516,8 @@ hilited_candidate_label_color: 0xFFD9F99D`;
                     border: '1px solid rgba(167, 139, 250, 0.3)',
                     cursor: 'pointer',
                     transition: 'all 0.2s',
+                    whiteSpace: 'nowrap',
+                    flexShrink: 0,
                   }}
                   title="导出当前皮肤方案为 Rime 标准 YAML 配置代码"
                 >
@@ -512,7 +536,7 @@ hilited_candidate_label_color: 0xFFD9F99D`;
                     display: 'flex',
                     alignItems: 'center',
                     gap: '5px',
-                    padding: '4px 10px',
+                    padding: '5px 12px',
                     borderRadius: '6px',
                     fontSize: '12px',
                     fontWeight: 600,
@@ -521,6 +545,8 @@ hilited_candidate_label_color: 0xFFD9F99D`;
                     border: '1px solid rgba(56, 189, 248, 0.3)',
                     cursor: 'pointer',
                     transition: 'all 0.2s',
+                    whiteSpace: 'nowrap',
+                    flexShrink: 0,
                   }}
                   title="新建自定义皮肤方案或直接复制粘贴 YAML 代码导入"
                 >
@@ -537,7 +563,7 @@ hilited_candidate_label_color: 0xFFD9F99D`;
                           display: 'flex',
                           alignItems: 'center',
                           gap: '4px',
-                          padding: '4px 10px',
+                          padding: '5px 10px',
                           borderRadius: '6px',
                           fontSize: '12px',
                           fontWeight: 700,
@@ -545,6 +571,7 @@ hilited_candidate_label_color: 0xFFD9F99D`;
                           color: '#ffffff',
                           border: '1px solid #e11d48',
                           cursor: 'pointer',
+                          whiteSpace: 'nowrap',
                         }}
                       >
                         确认删除
@@ -553,13 +580,14 @@ hilited_candidate_label_color: 0xFFD9F99D`;
                         type="button"
                         onClick={() => setConfirmDeleteSchemeId(null)}
                         style={{
-                          padding: '4px 8px',
+                          padding: '5px 8px',
                           borderRadius: '6px',
                           fontSize: '12px',
                           backgroundColor: 'var(--bg-tertiary)',
                           color: 'var(--text-muted)',
                           border: '1px solid var(--border)',
                           cursor: 'pointer',
+                          whiteSpace: 'nowrap',
                         }}
                       >
                         取消
@@ -573,7 +601,7 @@ hilited_candidate_label_color: 0xFFD9F99D`;
                         display: 'flex',
                         alignItems: 'center',
                         gap: '5px',
-                        padding: '4px 10px',
+                        padding: '5px 12px',
                         borderRadius: '6px',
                         fontSize: '12px',
                         fontWeight: 600,
@@ -582,6 +610,8 @@ hilited_candidate_label_color: 0xFFD9F99D`;
                         border: '1px solid rgba(244, 63, 94, 0.35)',
                         cursor: 'pointer',
                         transition: 'all 0.2s',
+                        whiteSpace: 'nowrap',
+                        flexShrink: 0,
                       }}
                       title="删除当前选中的用户自定义皮肤方案（官方内置皮肤不可删除）"
                     >
@@ -862,7 +892,7 @@ hilited_candidate_label_color: 0xFFD9F99D`;
               </button>
             </div>
 
-            <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(260px, 1fr))', gap: '8px' }}>
               {colorItems.map((item) => {
                 const hexVal = getEffectiveColor(item.key);
                 return (
@@ -872,18 +902,20 @@ hilited_candidate_label_color: 0xFFD9F99D`;
                       display: 'flex',
                       alignItems: 'center',
                       justifyContent: 'space-between',
+                      gap: '10px',
                       padding: '8px 12px',
                       borderRadius: '8px',
                       backgroundColor: 'var(--bg-tertiary)',
                       border: '1px solid var(--border)',
+                      minWidth: 0,
                     }}
                   >
-                    <div>
+                    <div style={{ minWidth: 0 }}>
                       <div style={{ fontSize: '13px', fontWeight: 600, color: 'var(--text-main)' }}>{item.label}</div>
                       <div style={{ fontSize: '11px', color: 'var(--text-dim)' }}>{item.desc}</div>
                     </div>
 
-                    <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexShrink: 0 }}>
                       {/* 点击色块直接调出原生取色板 */}
                       <input
                         type="color"
@@ -927,85 +959,8 @@ hilited_candidate_label_color: 0xFFD9F99D`;
           </div>
         </div>
 
-        {/* 布局排版与数量 */}
-        <div className="glass-panel glow-card" style={{ padding: '22px', borderRadius: '14px', display: 'flex', flexDirection: 'column', gap: '18px' }}>
-          <div style={{ display: 'flex', alignItems: 'center', gap: '10px', fontSize: '16px', fontWeight: 700, color: 'var(--text-main)' }}>
-            <Layout size={18} color="#34d399" />
-            <span>排列布局与候选词个数</span>
-          </div>
-
-          <div>
-            <label style={{ display: 'block', fontSize: '13px', color: 'var(--text-muted)', marginBottom: '10px', fontWeight: 600 }}>
-              候选词排列方向 (horizontal)
-            </label>
-            <div style={{ display: 'flex', gap: '14px' }}>
-              <button
-                type="button"
-                onClick={() => updateStyle({ horizontal: true })}
-                style={{
-                  flex: 1,
-                  padding: '10px 14px',
-                  borderRadius: '8px',
-                  fontSize: '14px',
-                  cursor: 'pointer',
-                  border: styleConfig.horizontal ? '1px solid #38bdf8' : '1px solid var(--border)',
-                  backgroundColor: styleConfig.horizontal ? 'rgba(56, 189, 248, 0.2)' : 'var(--bg-tertiary)',
-                  color: styleConfig.horizontal ? '#38bdf8' : 'var(--text-main)',
-                  fontWeight: styleConfig.horizontal ? 700 : 500,
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'center',
-                  gap: '6px',
-                }}
-              >
-                {styleConfig.horizontal && <Check size={16} />} 横排展示
-              </button>
-              <button
-                type="button"
-                onClick={() => updateStyle({ horizontal: false })}
-                style={{
-                  flex: 1,
-                  padding: '10px 14px',
-                  borderRadius: '8px',
-                  fontSize: '14px',
-                  cursor: 'pointer',
-                  border: !styleConfig.horizontal ? '1px solid #38bdf8' : '1px solid var(--border)',
-                  backgroundColor: !styleConfig.horizontal ? 'rgba(56, 189, 248, 0.2)' : 'var(--bg-tertiary)',
-                  color: !styleConfig.horizontal ? '#38bdf8' : 'var(--text-main)',
-                  fontWeight: !styleConfig.horizontal ? 700 : 500,
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'center',
-                  gap: '6px',
-                }}
-              >
-                {!styleConfig.horizontal && <Check size={16} />} 竖排展示
-              </button>
-            </div>
-          </div>
-
-          <div>
-            <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '8px' }}>
-              <label style={{ fontSize: '13px', color: 'var(--text-muted)', fontWeight: 600 }}>候选词个数 (page_size)</label>
-              <span style={{ fontSize: '14px', color: '#38bdf8', fontWeight: 700 }}>{styleConfig.page_size} 个词</span>
-            </div>
-            <input
-              type="range"
-              min="3"
-              max="9"
-              value={styleConfig.page_size}
-              onChange={(e) => updateStyle({ page_size: parseInt(e.target.value) || 5 })}
-              style={{ width: '100%', accentColor: '#38bdf8', cursor: 'pointer' }}
-            />
-            <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '11px', color: 'var(--text-dim)', marginTop: '4px' }}>
-              <span>3</span>
-              <span>5 (经典推荐)</span>
-              <span>7</span>
-              <span>9</span>
-            </div>
-          </div>
-        </div>
-
+        {/* 其余外观卡片：两列对称排布，每行起止对齐、无长短悬空 */}
+        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: '18px', alignItems: 'stretch' }}>
         {/* 字体与字号 */}
         <div className="glass-panel glow-card" style={{ padding: '22px', borderRadius: '14px', display: 'flex', flexDirection: 'column', gap: '18px' }}>
           <div style={{ display: 'flex', alignItems: 'center', gap: '10px', fontSize: '16px', fontWeight: 700, color: 'var(--text-main)' }}>
@@ -1347,7 +1302,7 @@ hilited_candidate_label_color: 0xFFD9F99D`;
         </div>
 
         {/* 窗口内边距与间距排版设置 (Layout) */}
-        <div className="glass-panel glow-card" style={{ padding: '22px', borderRadius: '14px', display: 'flex', flexDirection: 'column', gap: '18px' }}>
+        <div className="glass-panel glow-card" style={{ padding: '22px', borderRadius: '14px', display: 'flex', flexDirection: 'column', gap: '18px', order: 4 }}>
           <div style={{ display: 'flex', alignItems: 'center', gap: '10px', fontSize: '16px', fontWeight: 700, color: 'var(--text-main)' }}>
             <Sliders size={18} color="#06b6d4" />
             <span>窗口内边距与间距排版 (Layout & Spacing)</span>
@@ -1355,12 +1310,12 @@ hilited_candidate_label_color: 0xFFD9F99D`;
 
           {/* 水平边距 */}
           <div>
-            <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '8px' }}>
-              <div>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: '12px', marginBottom: '8px' }}>
+              <div style={{ minWidth: 0 }}>
                 <label style={{ fontSize: '13px', color: 'var(--text-muted)', fontWeight: 600 }}>窗口水平内边距 (margin_x)</label>
                 <div style={{ fontSize: '11px', color: 'var(--text-dim)' }}>候选窗左右两侧距离内容的留白距离</div>
               </div>
-              <span style={{ fontSize: '14px', color: '#06b6d4', fontWeight: 700 }}>{styleConfig.margin_x ?? 12} px</span>
+              <span style={{ fontSize: '14px', color: '#06b6d4', fontWeight: 700, whiteSpace: 'nowrap', flexShrink: 0 }}>{styleConfig.margin_x ?? 12} px</span>
             </div>
             <input
               type="range"
@@ -1374,12 +1329,12 @@ hilited_candidate_label_color: 0xFFD9F99D`;
 
           {/* 垂直边距 */}
           <div>
-            <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '8px' }}>
-              <div>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: '12px', marginBottom: '8px' }}>
+              <div style={{ minWidth: 0 }}>
                 <label style={{ fontSize: '13px', color: 'var(--text-muted)', fontWeight: 600 }}>窗口垂直内边距 (margin_y)</label>
                 <div style={{ fontSize: '11px', color: 'var(--text-dim)' }}>候选窗上下两侧距离内容的留白距离</div>
               </div>
-              <span style={{ fontSize: '14px', color: '#06b6d4', fontWeight: 700 }}>{styleConfig.margin_y ?? 8} px</span>
+              <span style={{ fontSize: '14px', color: '#06b6d4', fontWeight: 700, whiteSpace: 'nowrap', flexShrink: 0 }}>{styleConfig.margin_y ?? 8} px</span>
             </div>
             <input
               type="range"
@@ -1393,12 +1348,12 @@ hilited_candidate_label_color: 0xFFD9F99D`;
 
           {/* 候选词条间距 */}
           <div>
-            <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '8px' }}>
-              <div>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: '12px', marginBottom: '8px' }}>
+              <div style={{ minWidth: 0 }}>
                 <label style={{ fontSize: '13px', color: 'var(--text-muted)', fontWeight: 600 }}>候选词条间距 (candidate_spacing)</label>
                 <div style={{ fontSize: '11px', color: 'var(--text-dim)' }}>横排时为候选词水平间距，竖排时为行与行垂直间距</div>
               </div>
-              <span style={{ fontSize: '14px', color: '#06b6d4', fontWeight: 700 }}>{styleConfig.candidate_spacing ?? 12} px</span>
+              <span style={{ fontSize: '14px', color: '#06b6d4', fontWeight: 700, whiteSpace: 'nowrap', flexShrink: 0 }}>{styleConfig.candidate_spacing ?? 12} px</span>
             </div>
             <input
               type="range"
@@ -1412,8 +1367,8 @@ hilited_candidate_label_color: 0xFFD9F99D`;
 
           {/* 编码与候选间距 */}
           <div>
-            <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '8px' }}>
-              <div>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: '12px', marginBottom: '8px' }}>
+              <div style={{ minWidth: 0 }}>
                 <label style={{ fontSize: '13px', color: 'var(--text-muted)', fontWeight: 600 }}>编码与候选间距 (spacing)</label>
                 <div style={{ fontSize: '11px', color: styleConfig.inline_preedit ? 'var(--accent-amber)' : 'var(--text-dim)' }}>
                   {styleConfig.inline_preedit
@@ -1421,7 +1376,7 @@ hilited_candidate_label_color: 0xFFD9F99D`;
                     : '输入中的拼音编码区与下方/右侧候选词区域的距离'}
                 </div>
               </div>
-              <span style={{ fontSize: '14px', color: '#06b6d4', fontWeight: 700 }}>{styleConfig.spacing ?? 10} px</span>
+              <span style={{ fontSize: '14px', color: '#06b6d4', fontWeight: 700, whiteSpace: 'nowrap', flexShrink: 0 }}>{styleConfig.spacing ?? 10} px</span>
             </div>
             <input
               type="range"
@@ -1435,7 +1390,7 @@ hilited_candidate_label_color: 0xFFD9F99D`;
         </div>
 
         {/* 边框、圆角与阴影设置 */}
-        <div className="glass-panel glow-card" style={{ padding: '22px', borderRadius: '14px', display: 'flex', flexDirection: 'column', gap: '18px' }}>
+        <div className="glass-panel glow-card" style={{ padding: '22px', borderRadius: '14px', display: 'flex', flexDirection: 'column', gap: '18px', order: 2 }}>
           <div style={{ display: 'flex', alignItems: 'center', gap: '10px', fontSize: '16px', fontWeight: 700, color: 'var(--text-main)' }}>
             <Square size={18} color="#c084fc" />
             <span>圆角、边框、阴影与行内预编辑</span>
@@ -1557,13 +1512,13 @@ hilited_candidate_label_color: 0xFFD9F99D`;
                 padding: '10px 14px',
                 border: '1px solid var(--border)',
                 display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'space-between',
+                flexDirection: 'column',
+                gap: '4px',
                 fontSize: '12px',
               }}
             >
-              <div style={{ display: 'flex', alignItems: 'center', gap: '8px', color: 'var(--text-muted)' }}>
-                <span style={{ color: 'var(--text-dim)' }}>当前显示形式：</span>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap', color: 'var(--text-muted)' }}>
+                <span style={{ color: 'var(--text-dim)', flexShrink: 0 }}>当前显示形式：</span>
                 {styleConfig.inline_preedit ? (
                   <span>
                     编辑器光标处显示 <span className="mono" style={{ color: '#38bdf8', fontWeight: 700 }}>[wusong]</span> ➔ 候选框显示 <span style={{ color: 'var(--text-main)' }}>[1. 雾凇  2. 务必]</span>
@@ -1579,8 +1534,89 @@ hilited_candidate_label_color: 0xFFD9F99D`;
           </div>
         </div>
 
-        {/* 小狼毫 Windows 系统级交互与通知选项 */}
-        <div className="glass-panel glow-card" style={{ padding: '22px', borderRadius: '14px', display: 'flex', flexDirection: 'column', gap: '18px' }}>
+        {/* 左下列组合：排列布局与候选词个数 + 小狼毫 Windows 系统与交互集成（高度与右侧「窗口内边距」自然对齐） */}
+        <div style={{ display: 'flex', flexDirection: 'column', gap: '18px', order: 3 }}>
+          {/* 布局排版与数量 */}
+          <div className="glass-panel glow-card" style={{ padding: '22px', borderRadius: '14px', display: 'flex', flexDirection: 'column', gap: '18px' }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '10px', fontSize: '16px', fontWeight: 700, color: 'var(--text-main)' }}>
+              <Layout size={18} color="#34d399" />
+              <span>排列布局与候选词个数</span>
+            </div>
+
+            <div>
+              <label style={{ display: 'block', fontSize: '13px', color: 'var(--text-muted)', marginBottom: '10px', fontWeight: 600 }}>
+                候选词排列方向 (horizontal)
+              </label>
+              <div style={{ display: 'flex', gap: '14px' }}>
+                <button
+                  type="button"
+                  onClick={() => updateStyle({ horizontal: true })}
+                  style={{
+                    flex: 1,
+                    padding: '10px 14px',
+                    borderRadius: '8px',
+                    fontSize: '14px',
+                    cursor: 'pointer',
+                    border: styleConfig.horizontal ? '1px solid #38bdf8' : '1px solid var(--border)',
+                    backgroundColor: styleConfig.horizontal ? 'rgba(56, 189, 248, 0.2)' : 'var(--bg-tertiary)',
+                    color: styleConfig.horizontal ? '#38bdf8' : 'var(--text-main)',
+                    fontWeight: styleConfig.horizontal ? 700 : 500,
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    gap: '6px',
+                  }}
+                >
+                  {styleConfig.horizontal && <Check size={16} />} 横排展示
+                </button>
+                <button
+                  type="button"
+                  onClick={() => updateStyle({ horizontal: false })}
+                  style={{
+                    flex: 1,
+                    padding: '10px 14px',
+                    borderRadius: '8px',
+                    fontSize: '14px',
+                    cursor: 'pointer',
+                    border: !styleConfig.horizontal ? '1px solid #38bdf8' : '1px solid var(--border)',
+                    backgroundColor: !styleConfig.horizontal ? 'rgba(56, 189, 248, 0.2)' : 'var(--bg-tertiary)',
+                    color: !styleConfig.horizontal ? '#38bdf8' : 'var(--text-main)',
+                    fontWeight: !styleConfig.horizontal ? 700 : 500,
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    gap: '6px',
+                  }}
+                >
+                  {!styleConfig.horizontal && <Check size={16} />} 竖排展示
+                </button>
+              </div>
+            </div>
+
+            <div>
+              <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '8px' }}>
+                <label style={{ fontSize: '13px', color: 'var(--text-muted)', fontWeight: 600 }}>候选词个数 (page_size)</label>
+                <span style={{ fontSize: '14px', color: '#38bdf8', fontWeight: 700 }}>{styleConfig.page_size} 个词</span>
+              </div>
+              <input
+                type="range"
+                min="3"
+                max="9"
+                value={styleConfig.page_size}
+                onChange={(e) => updateStyle({ page_size: parseInt(e.target.value) || 5 })}
+                style={{ width: '100%', accentColor: '#38bdf8', cursor: 'pointer' }}
+              />
+              <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '11px', color: 'var(--text-dim)', marginTop: '4px' }}>
+                <span>3</span>
+                <span>5 (经典推荐)</span>
+                <span>7</span>
+                <span>9</span>
+              </div>
+            </div>
+          </div>
+
+          {/* 小狼毫 Windows 系统级交互与通知选项 */}
+          <div className="glass-panel glow-card" style={{ padding: '22px', borderRadius: '14px', display: 'flex', flexDirection: 'column', gap: '18px', flex: 1 }}>
           <div style={{ display: 'flex', alignItems: 'center', gap: '10px', fontSize: '16px', fontWeight: 700, color: 'var(--text-main)' }}>
             <Monitor size={18} color="#38bdf8" />
             <span>小狼毫 Windows 系统与交互集成</span>
@@ -1617,6 +1653,8 @@ hilited_candidate_label_color: 0xFFD9F99D`;
               <span className="slider"></span>
             </label>
           </div>
+        </div>
+        </div>
         </div>
       </div>
 

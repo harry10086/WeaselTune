@@ -1354,7 +1354,7 @@ export const SchemaStoreView: React.FC<SchemaStoreViewProps> = ({
         </div>
       ) : (
         <>
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(420px, 1fr))', gap: '16px' }}>
+          <div style={{ display: 'grid', gridTemplateColumns: '1fr', gap: '14px' }}>
             {schemaItems.map(renderCard)}
           </div>
 
@@ -1370,7 +1370,7 @@ export const SchemaStoreView: React.FC<SchemaStoreViewProps> = ({
                   下载后可在「拼音方案与词库 → Octagram 上下文语言模型」中自由切换启用
                 </span>
               </div>
-              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(420px, 1fr))', gap: '16px' }}>
+              <div style={{ display: 'grid', gridTemplateColumns: '1fr', gap: '14px' }}>
                 {grammarItems.map(renderCard)}
               </div>
             </div>
@@ -1406,7 +1406,7 @@ export const SchemaStoreView: React.FC<SchemaStoreViewProps> = ({
                   安装至 <code className="mono">lua/&lt;插件&gt;/</code> 后，前往「拼音方案与词库」开启并配置偏好
                 </span>
               </div>
-              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(420px, 1fr))', gap: '16px' }}>
+              <div style={{ display: 'grid', gridTemplateColumns: '1fr', gap: '14px' }}>
                 {pluginItems.map(renderCard)}
               </div>
             </div>

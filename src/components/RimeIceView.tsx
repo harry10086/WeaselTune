@@ -1486,70 +1486,66 @@ export const RimeIceView: React.FC<RimeIceViewProps> = ({
             </div>
           )}
 
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(300px, 1fr))', gap: '16px' }}>
-            <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
-              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '12px 16px', borderRadius: '10px', backgroundColor: 'var(--bg-tertiary)', border: '1px solid var(--border)' }}>
-                <div>
-                  <div style={{ fontSize: '14px', fontWeight: 700, color: 'var(--text-main)' }}>中文 → 英文释义</div>
-                  <div style={{ fontSize: '12px', color: 'var(--text-dim)' }}>打汉字候选时展示对应英文</div>
-                </div>
-                <label className="toggle-switch">
-                  <input
-                    type="checkbox"
-                    checked={toggles.dict_comment_chinese_to_english}
-                    onChange={(e) => updateToggles({ dict_comment_chinese_to_english: e.target.checked })}
-                  />
-                  <span className="slider"></span>
-                </label>
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(280px, 1fr))', gap: '14px', alignItems: 'stretch' }}>
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '12px', padding: '14px 16px', borderRadius: '10px', backgroundColor: 'var(--bg-tertiary)', border: '1px solid var(--border)', minWidth: 0 }}>
+              <div style={{ minWidth: 0 }}>
+                <div style={{ fontSize: '14px', fontWeight: 700, color: 'var(--text-main)', marginBottom: '2px' }}>中文 → 英文释义</div>
+                <div style={{ fontSize: '12px', color: 'var(--text-dim)' }}>打汉字候选时展示对应英文</div>
               </div>
-
-              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '12px 16px', borderRadius: '10px', backgroundColor: 'var(--bg-tertiary)', border: '1px solid var(--border)' }}>
-                <div>
-                  <div style={{ fontSize: '14px', fontWeight: 700, color: 'var(--text-main)' }}>英文 → 中文释义</div>
-                  <div style={{ fontSize: '12px', color: 'var(--text-dim)' }}>打英文单词候选时展示对应中文含义</div>
-                </div>
-                <label className="toggle-switch">
-                  <input
-                    type="checkbox"
-                    checked={toggles.dict_comment_english_to_chinese}
-                    onChange={(e) => updateToggles({ dict_comment_english_to_chinese: e.target.checked })}
-                  />
-                  <span className="slider"></span>
-                </label>
-              </div>
+              <label className="toggle-switch" style={{ flexShrink: 0 }}>
+                <input
+                  type="checkbox"
+                  checked={toggles.dict_comment_chinese_to_english}
+                  onChange={(e) => updateToggles({ dict_comment_chinese_to_english: e.target.checked })}
+                />
+                <span className="slider"></span>
+              </label>
             </div>
 
-            <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
-              <div style={{ padding: '12px 16px', borderRadius: '10px', backgroundColor: 'var(--bg-tertiary)', border: '1px solid var(--border)' }}>
-                <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '8px' }}>
-                  <span style={{ fontSize: '13px', color: 'var(--text-muted)' }}>单条候选显示最大释义项数</span>
-                  <span style={{ fontSize: '14px', color: '#34d399', fontWeight: 700 }}>{toggles.dict_comment_max_defs} 项</span>
-                </div>
-                <input
-                  type="range"
-                  min="1"
-                  max="5"
-                  value={toggles.dict_comment_max_defs}
-                  onChange={(e) => updateToggles({ dict_comment_max_defs: parseInt(e.target.value) || 2 })}
-                  style={{ width: '100%', accentColor: '#34d399', cursor: 'pointer' }}
-                />
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '12px', padding: '14px 16px', borderRadius: '10px', backgroundColor: 'var(--bg-tertiary)', border: '1px solid var(--border)', minWidth: 0 }}>
+              <div style={{ minWidth: 0 }}>
+                <div style={{ fontSize: '14px', fontWeight: 700, color: 'var(--text-main)', marginBottom: '2px' }}>英文 → 中文释义</div>
+                <div style={{ fontSize: '12px', color: 'var(--text-dim)' }}>打英文单词候选时展示对应中文含义</div>
               </div>
+              <label className="toggle-switch" style={{ flexShrink: 0 }}>
+                <input
+                  type="checkbox"
+                  checked={toggles.dict_comment_english_to_chinese}
+                  onChange={(e) => updateToggles({ dict_comment_english_to_chinese: e.target.checked })}
+                />
+                <span className="slider"></span>
+              </label>
+            </div>
 
-              <div style={{ padding: '12px 16px', borderRadius: '10px', backgroundColor: 'var(--bg-tertiary)', border: '1px solid var(--border)' }}>
-                <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '8px' }}>
-                  <span style={{ fontSize: '13px', color: 'var(--text-muted)' }}>释义文字最大字符上限</span>
-                  <span style={{ fontSize: '14px', color: '#34d399', fontWeight: 700 }}>{toggles.dict_comment_max_length} 字</span>
-                </div>
-                <input
-                  type="range"
-                  min="20"
-                  max="80"
-                  step="5"
-                  value={toggles.dict_comment_max_length}
-                  onChange={(e) => updateToggles({ dict_comment_max_length: parseInt(e.target.value) || 50 })}
-                  style={{ width: '100%', accentColor: '#34d399', cursor: 'pointer' }}
-                />
+            <div style={{ display: 'flex', flexDirection: 'column', justifyContent: 'center', padding: '14px 16px', borderRadius: '10px', backgroundColor: 'var(--bg-tertiary)', border: '1px solid var(--border)', minWidth: 0 }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px', marginBottom: '8px' }}>
+                <span style={{ fontSize: '13px', color: 'var(--text-muted)' }}>单条候选显示最大释义项数</span>
+                <span style={{ fontSize: '14px', color: '#34d399', fontWeight: 700, flexShrink: 0 }}>{toggles.dict_comment_max_defs} 项</span>
               </div>
+              <input
+                type="range"
+                min="1"
+                max="5"
+                value={toggles.dict_comment_max_defs}
+                onChange={(e) => updateToggles({ dict_comment_max_defs: parseInt(e.target.value) || 2 })}
+                style={{ width: '100%', accentColor: '#34d399', cursor: 'pointer' }}
+              />
+            </div>
+
+            <div style={{ display: 'flex', flexDirection: 'column', justifyContent: 'center', padding: '14px 16px', borderRadius: '10px', backgroundColor: 'var(--bg-tertiary)', border: '1px solid var(--border)', minWidth: 0 }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px', marginBottom: '8px' }}>
+                <span style={{ fontSize: '13px', color: 'var(--text-muted)' }}>释义文字最大字符上限</span>
+                <span style={{ fontSize: '14px', color: '#34d399', fontWeight: 700, flexShrink: 0 }}>{toggles.dict_comment_max_length} 字</span>
+              </div>
+              <input
+                type="range"
+                min="20"
+                max="80"
+                step="5"
+                value={toggles.dict_comment_max_length}
+                onChange={(e) => updateToggles({ dict_comment_max_length: parseInt(e.target.value) || 50 })}
+                style={{ width: '100%', accentColor: '#34d399', cursor: 'pointer' }}
+              />
             </div>
           </div>
         </div>
@@ -1562,16 +1558,16 @@ export const RimeIceView: React.FC<RimeIceViewProps> = ({
           <span>输入特性与反查扩展</span>
         </div>
 
-        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(300px, 1fr))', gap: '14px' }}>
+        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(320px, 1fr))', gap: '14px' }}>
           {/* 候选词旁显示拼音 (注音提示) */}
-          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '14px 16px', borderRadius: '10px', backgroundColor: 'var(--bg-tertiary)', border: toggles.spelling_hints ? '1px solid #38bdf8' : '1px solid var(--border)', gap: '12px' }}>
-            <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '14px 16px', borderRadius: '10px', backgroundColor: 'var(--bg-tertiary)', border: toggles.spelling_hints ? '1px solid #38bdf8' : '1px solid var(--border)', gap: '12px', minWidth: 0, overflow: 'hidden' }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '12px', flex: 1, minWidth: 0 }}>
               <div style={{ padding: '8px', borderRadius: '8px', backgroundColor: 'rgba(56, 189, 248, 0.15)', color: '#38bdf8', flexShrink: 0 }}>
                 <Languages size={18} />
               </div>
-              <div>
+              <div style={{ flex: 1, minWidth: 0 }}>
                 <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap', marginBottom: '3px' }}>
-                  <span style={{ fontSize: '14px', fontWeight: 700, color: 'var(--text-main)', whiteSpace: 'nowrap' }}>候选词旁显示拼音 (注音提示)</span>
+                  <span style={{ fontSize: '14px', fontWeight: 700, color: 'var(--text-main)' }}>候选词旁显示拼音 (注音提示)</span>
                   <span
                     style={{
                       fontSize: '11px',
@@ -1625,13 +1621,13 @@ export const RimeIceView: React.FC<RimeIceViewProps> = ({
           </div>
 
           {/* 简繁切换 */}
-          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '14px 16px', borderRadius: '10px', backgroundColor: 'var(--bg-tertiary)', border: toggles.traditionalization ? '1px solid #a78bfa' : '1px solid var(--border)', gap: '12px' }}>
-            <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '14px 16px', borderRadius: '10px', backgroundColor: 'var(--bg-tertiary)', border: toggles.traditionalization ? '1px solid #a78bfa' : '1px solid var(--border)', gap: '12px', minWidth: 0, overflow: 'hidden' }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '12px', flex: 1, minWidth: 0 }}>
               <div style={{ padding: '8px', borderRadius: '8px', backgroundColor: 'rgba(167, 139, 250, 0.15)', color: '#c084fc', flexShrink: 0 }}>
                 <Languages size={18} />
               </div>
-              <div>
-                <div style={{ display: 'flex', alignItems: 'center', gap: '8px', marginBottom: '3px' }}>
+              <div style={{ flex: 1, minWidth: 0 }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap', marginBottom: '3px' }}>
                   <span style={{ fontSize: '14px', fontWeight: 700, color: 'var(--text-main)' }}>简繁体输出切换</span>
                   <span
                     style={{
@@ -1662,13 +1658,13 @@ export const RimeIceView: React.FC<RimeIceViewProps> = ({
           </div>
 
           {/* 半角 / 全角 */}
-          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '14px 16px', borderRadius: '10px', backgroundColor: 'var(--bg-tertiary)', border: toggles.full_shape ? '1px solid #38bdf8' : '1px solid var(--border)', gap: '12px' }}>
-            <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '14px 16px', borderRadius: '10px', backgroundColor: 'var(--bg-tertiary)', border: toggles.full_shape ? '1px solid #38bdf8' : '1px solid var(--border)', gap: '12px', minWidth: 0, overflow: 'hidden' }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '12px', flex: 1, minWidth: 0 }}>
               <div style={{ padding: '8px', borderRadius: '8px', backgroundColor: 'rgba(56, 189, 248, 0.15)', color: '#38bdf8', flexShrink: 0 }}>
                 <Type size={18} />
               </div>
-              <div>
-                <div style={{ display: 'flex', alignItems: 'center', gap: '8px', marginBottom: '3px' }}>
+              <div style={{ flex: 1, minWidth: 0 }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap', marginBottom: '3px' }}>
                   <span style={{ fontSize: '14px', fontWeight: 700, color: 'var(--text-main)' }}>全角 / 半角符号</span>
                   <span
                     style={{
@@ -1699,13 +1695,13 @@ export const RimeIceView: React.FC<RimeIceViewProps> = ({
           </div>
 
           {/* 中英文标点 */}
-          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '14px 16px', borderRadius: '10px', backgroundColor: 'var(--bg-tertiary)', border: toggles.ascii_punct ? '1px solid #34d399' : '1px solid var(--border)', gap: '12px' }}>
-            <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '14px 16px', borderRadius: '10px', backgroundColor: 'var(--bg-tertiary)', border: toggles.ascii_punct ? '1px solid #34d399' : '1px solid var(--border)', gap: '12px', minWidth: 0, overflow: 'hidden' }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '12px', flex: 1, minWidth: 0 }}>
               <div style={{ padding: '8px', borderRadius: '8px', backgroundColor: 'rgba(52, 211, 153, 0.15)', color: '#34d399', flexShrink: 0 }}>
                 <Quote size={18} />
               </div>
-              <div>
-                <div style={{ display: 'flex', alignItems: 'center', gap: '8px', marginBottom: '3px' }}>
+              <div style={{ flex: 1, minWidth: 0 }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap', marginBottom: '3px' }}>
                   <span style={{ fontSize: '14px', fontWeight: 700, color: 'var(--text-main)' }}>中英文标点模式</span>
                   <span
                     style={{

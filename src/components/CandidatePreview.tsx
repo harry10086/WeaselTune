@@ -1,20 +1,31 @@
-import React from 'react';
+import React, { useState } from 'react';
+import { Sun, Moon, Pin, PinOff } from 'lucide-react';
 import { ColorSchemeItem, WeaselStyleConfig, RimeIceToggles } from '../types';
 
 interface CandidatePreviewProps {
   styleConfig: WeaselStyleConfig;
   activeScheme?: ColorSchemeItem;
+  darkScheme?: ColorSchemeItem;
   toggles?: RimeIceToggles;
   activeSchemaId?: string;
+  isPinned?: boolean;
+  onTogglePin?: () => void;
 }
 
 export const CandidatePreview: React.FC<CandidatePreviewProps> = ({
   styleConfig,
   activeScheme,
+  darkScheme,
   toggles,
   activeSchemaId,
+  isPinned = false,
+  onTogglePin,
 }) => {
-  const currentScheme: ColorSchemeItem = activeScheme || {
+  const [previewEnv, setPreviewEnv] = useState<'light' | 'dark'>('light');
+  const isDarkPreview = previewEnv === 'dark';
+
+  const currentScheme: ColorSchemeItem =
+    (isDarkPreview && darkScheme ? darkScheme : activeScheme) || {
     id: 'default',
     name: '默认皮肤',
     author: 'Rime',
@@ -62,6 +73,10 @@ export const CandidatePreview: React.FC<CandidatePreviewProps> = ({
   const effectiveFontPoint = styleConfig.font_point ?? 14;
   const effectiveLabelPoint = styleConfig.label_font_point ?? Math.max(10, effectiveFontPoint - 1);
   const effectiveCommentPoint = styleConfig.comment_font_point ?? Math.max(10, effectiveFontPoint - 1);
+  const effectiveHilitedRadius =
+    styleConfig.hilited_corner_radius !== undefined
+      ? styleConfig.hilited_corner_radius
+      : Math.max(0, cornerRadius - 2);
 
   const containerStyle: React.CSSProperties = {
     backgroundColor: currentScheme.back_color,
@@ -76,17 +91,68 @@ export const CandidatePreview: React.FC<CandidatePreviewProps> = ({
     display: 'inline-flex',
     flexDirection: 'column',
     gap: `${styleConfig.spacing ?? 10}px`,
+    flexShrink: 0,
     overflow: 'hidden',
     transition: 'all 0.2s cubic-bezier(0.16, 1, 0.3, 1)',
   };
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: '14px' }}>
-      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '10px' }}>
         <div style={{ fontSize: '15px', fontWeight: 700, color: 'var(--text-main)', letterSpacing: '-0.2px' }}>
           实时候选框模拟器（所见即所得）
         </div>
-        <div style={{ display: 'flex', gap: '8px', alignItems: 'center' }}>
+        <div style={{ display: 'flex', gap: '8px', alignItems: 'center', flexWrap: 'wrap' }}>
+          {onTogglePin && (
+            <button
+              type="button"
+              onClick={onTogglePin}
+              style={{
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: '5px',
+                fontSize: '12px',
+                padding: '3px 10px',
+                borderRadius: '6px',
+                cursor: 'pointer',
+                fontWeight: 600,
+                border: isPinned ? '1px solid rgba(56, 189, 248, 0.5)' : '1px solid var(--border)',
+                backgroundColor: isPinned ? 'rgba(56, 189, 248, 0.16)' : 'var(--bg-tertiary)',
+                color: isPinned ? '#38bdf8' : 'var(--text-main)',
+                transition: 'all 0.15s ease',
+              }}
+              title={isPinned ? '点击取消置顶，模拟器将随页面滚动' : '点击置顶模拟器，向下调整颜色/字体/间距时始终可见'}
+            >
+              {isPinned ? <Pin size={13} /> : <PinOff size={13} />}
+              <span>{isPinned ? '已置顶' : '置顶预览'}</span>
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={() => setPreviewEnv((m) => (m === 'light' ? 'dark' : 'light'))}
+            style={{
+              display: 'inline-flex',
+              alignItems: 'center',
+              gap: '5px',
+              fontSize: '12px',
+              padding: '3px 10px',
+              borderRadius: '6px',
+              cursor: 'pointer',
+              fontWeight: 600,
+              border: isDarkPreview ? '1px solid rgba(167, 139, 250, 0.5)' : '1px solid var(--border)',
+              backgroundColor: isDarkPreview ? 'rgba(139, 92, 246, 0.18)' : 'var(--bg-tertiary)',
+              color: isDarkPreview ? '#c4b5fd' : 'var(--text-main)',
+              transition: 'all 0.15s ease',
+            }}
+            title={
+              isDarkPreview
+                ? '点击切换回亮色系统环境与亮色皮肤 (color_scheme) 预览'
+                : '点击模拟 Windows 暗色主题环境与暗色皮肤 (color_scheme_dark) 预览'
+            }
+          >
+            {isDarkPreview ? <Moon size={13} /> : <Sun size={13} />}
+            <span>{isDarkPreview ? '模拟暗色中' : '模拟暗色主题'}</span>
+          </button>
           <span
             style={{
               fontSize: '12px',
@@ -110,41 +176,46 @@ export const CandidatePreview: React.FC<CandidatePreviewProps> = ({
               border: '1px solid var(--border)',
             }}
           >
-            {styleConfig.horizontal ? '横排布局' : '竖排布局'} · {currentScheme.name}
+            {styleConfig.horizontal ? '横排布局' : '竖排布局'} · {isDarkPreview ? '暗色皮肤' : '亮色皮肤'}: {currentScheme.name}
           </span>
         </div>
       </div>
 
       <div
         style={{
-          background: 'var(--preview-backdrop)',
+          background: isDarkPreview
+            ? 'radial-gradient(circle at 50% 0%, #1e293b 0%, #0f172a 75%)'
+            : 'radial-gradient(circle at 50% 0%, #f8fafc 0%, #e2e8f0 100%)',
           borderRadius: '14px',
-          padding: '32px 24px',
+          padding: isPinned ? '18px 20px' : '32px 24px',
           display: 'flex',
           flexDirection: 'column',
           alignItems: 'center',
           justifyContent: 'center',
-          border: '1px solid var(--border)',
-          minHeight: '170px',
+          border: isDarkPreview ? '1px solid rgba(148, 163, 184, 0.25)' : '1px solid rgba(15, 23, 42, 0.12)',
+          minHeight: isPinned ? 'auto' : '170px',
+          overflow: 'hidden',
+          transition: 'background 0.2s ease, border-color 0.2s ease, padding 0.2s ease',
         }}
       >
         {/* 宿主软件编辑区仿真演示 */}
         <div
           style={{
-            marginBottom: '16px',
+            marginBottom: isPinned ? '10px' : '16px',
             fontSize: '13px',
-            color: 'var(--text-primary)',
+            color: isDarkPreview ? '#f1f5f9' : '#1e293b',
             display: 'flex',
             alignItems: 'center',
             gap: '8px',
-            backgroundColor: 'var(--preview-cursor-box)',
+            backgroundColor: isDarkPreview ? '#1e293b' : '#ffffff',
             padding: '8px 16px',
             borderRadius: '8px',
-            border: '1px solid var(--border)',
-            boxShadow: 'var(--card-shadow)',
+            border: isDarkPreview ? '1px solid rgba(148, 163, 184, 0.28)' : '1px solid rgba(15, 23, 42, 0.12)',
+            boxShadow: isDarkPreview ? '0 4px 12px rgba(0, 0, 0, 0.35)' : '0 2px 8px rgba(15, 23, 42, 0.08)',
+            transition: 'all 0.2s ease',
           }}
         >
-          <span style={{ fontSize: '11px', color: 'var(--text-dim)', fontWeight: 600 }}>文本编辑窗口光标:</span>
+          <span style={{ fontSize: '11px', color: isDarkPreview ? '#94a3b8' : '#64748b', fontWeight: 600 }}>文本编辑窗口光标:</span>
           <span>我在输入</span>
           {styleConfig.inline_preedit ? (
             <span
@@ -172,37 +243,51 @@ export const CandidatePreview: React.FC<CandidatePreviewProps> = ({
           />
         </div>
 
-        {/* 小狼毫浮动候选框本体 */}
-        <div style={containerStyle}>
-          {/* 当关闭 inline_preedit 时：小狼毫将拼音直接放在候选框最顶端 */}
+        {/* 小狼毫浮动候选框本体（窄窗口横排溢出时居中安全滚动，不裁切首尾候选词） */}
+        <div
+          style={{
+            width: '100%',
+            overflowX: 'auto',
+            overflowY: 'hidden',
+            display: 'flex',
+            justifyContent: 'safe center',
+            paddingBottom: '8px',
+          }}
+        >
+          <div style={containerStyle}>
+          {/* 当关闭 inline_preedit 时：小狼毫将整段高亮拼音直接放在候选框最顶端 */}
           {!styleConfig.inline_preedit && (
             <div
               style={{
-                padding: '6px 12px',
                 display: 'flex',
                 alignItems: 'center',
-                justifyContent: 'space-between',
-                gap: '12px',
+                gap: '4px',
               }}
             >
-              <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
-                <span style={{ fontSize: `${effectiveLabelPoint}pt`, color: currentScheme.text_color, fontWeight: 500 }}>
-                  wu
-                </span>
-                <span
-                  className="mono"
-                  style={{
-                    color: currentScheme.hilited_text_color || currentScheme.text_color,
-                    backgroundColor: currentScheme.hilited_back_color || 'transparent',
-                    padding: '1px 6px',
-                    borderRadius: '4px',
-                    fontWeight: 500,
-                    fontSize: `${effectiveFontPoint}pt`,
-                  }}
-                >
-                  song
-                </span>
-              </div>
+              <span
+                style={{
+                  color: currentScheme.hilited_text_color || currentScheme.text_color,
+                  backgroundColor: currentScheme.hilited_back_color || 'transparent',
+                  padding: '4px 8px',
+                  borderRadius: `${effectiveHilitedRadius}px`,
+                  fontWeight: 400,
+                  fontSize: `${effectiveFontPoint}pt`,
+                  lineHeight: 1.3,
+                  whiteSpace: 'nowrap',
+                }}
+              >
+                wu song
+              </span>
+              <span
+                style={{
+                  fontSize: `${effectiveLabelPoint}pt`,
+                  color: currentScheme.text_color,
+                  lineHeight: 1,
+                  userSelect: 'none',
+                }}
+              >
+                ^
+              </span>
             </div>
           )}
 
@@ -229,11 +314,6 @@ export const CandidatePreview: React.FC<CandidatePreviewProps> = ({
               const candComment = isHilited
                 ? (currentScheme.hilited_comment_text_color || currentScheme.candidate_text_color)
                 : (currentScheme.comment_text_color || currentScheme.label_color || currentScheme.candidate_text_color);
-
-              const effectiveHilitedRadius =
-                styleConfig.hilited_corner_radius !== undefined
-                  ? styleConfig.hilited_corner_radius
-                  : Math.max(0, cornerRadius - 2);
 
               return (
                 <div
@@ -304,6 +384,7 @@ export const CandidatePreview: React.FC<CandidatePreviewProps> = ({
               );
             })}
           </div>
+        </div>
         </div>
       </div>
     </div>
