@@ -160,6 +160,14 @@ export interface RimeIceToggles {
   charset_filter?: boolean;  // 字符集过滤 (万象: 8105通规 / 全字表)
   abbrev?: boolean;          // 公共简码加速匹配 (万象)
   user_predict_mode?: string; // 万象预测开关组: "" / "off" / "reorder" / "post"
+  // 万象底层输入特性独立开关
+  wx_enable_completion?: boolean;
+  wx_english_completion?: boolean;
+  wx_english_spacing?: '' | 'smart' | 'off' | 'before' | 'after' | string;
+  wx_slash_symbols?: boolean;
+  wx_partial_commit?: boolean;
+  wx_auto_phrase?: boolean;
+  wx_url_email_recognizer?: boolean;
   // Octagram 语言模型
   enable_grammar?: boolean;  // 上下文语言模型开关
   grammar_model?: string;    // 模型标识名 (如 wanxiang-lts-zh-hans)

@@ -296,6 +296,21 @@ pub struct RimeIceToggles {
     pub abbrev: bool,            // 公共简码模式 (万象)
     #[serde(default)]
     pub user_predict_mode: String, // 万象预测开关组: ""(跟随默认) / "off"(关闭预测) / "reorder"(上下文调频) / "post"(弹出预测)
+    // 万象底层输入特性独立开关（仅作用于 wanxiang*.custom.yaml）
+    #[serde(default = "default_true")]
+    pub wx_enable_completion: bool,
+    #[serde(default = "default_true")]
+    pub wx_english_completion: bool,
+    #[serde(default)]
+    pub wx_english_spacing: String, // "" | "smart" | "off" | "before" | "after"
+    #[serde(default = "default_true")]
+    pub wx_slash_symbols: bool,
+    #[serde(default = "default_true")]
+    pub wx_partial_commit: bool,
+    #[serde(default = "default_true")]
+    pub wx_auto_phrase: bool,
+    #[serde(default = "default_true")]
+    pub wx_url_email_recognizer: bool,
     // Octagram 上下文语言模型 (万象拼音/雾凇/薄荷)
     pub enable_grammar: bool,
     pub grammar_model: String,
@@ -374,6 +389,13 @@ impl Default for RimeIceToggles {
             charset_filter: true,
             abbrev: true,
             user_predict_mode: String::new(),
+            wx_enable_completion: true,
+            wx_english_completion: true,
+            wx_english_spacing: String::new(),
+            wx_slash_symbols: true,
+            wx_partial_commit: true,
+            wx_auto_phrase: true,
+            wx_url_email_recognizer: true,
             enable_grammar: false,
             grammar_model: String::new(),
             grammar_collocation_max_length: 6,
@@ -384,6 +406,97 @@ impl Default for RimeIceToggles {
             reduce_english_mode: "custom".to_string(),
             pin_cand_rules: Vec::new(),
         }
+    }
+}
+
+fn read_wanxiang_engine_toggles_from_patch(
+    patch: &serde_yaml::Value,
+    toggles: &mut RimeIceToggles,
+) {
+    if let Some(b) = lookup_yaml_flat_or_path(patch, "translator/enable_completion", &["translator", "enable_completion"]).and_then(|v| v.as_bool()) {
+        toggles.wx_enable_completion = b;
+    }
+    if let Some(b) = lookup_yaml_flat_or_path(patch, "wanxiang_english/enable_completion", &["wanxiang_english", "enable_completion"]).and_then(|v| v.as_bool()) {
+        toggles.wx_english_completion = b;
+    }
+    if let Some(s) = lookup_yaml_flat_or_path(patch, "wanxiang_english/english_spacing", &["wanxiang_english", "english_spacing"]).and_then(|v| v.as_str()) {
+        toggles.wx_english_spacing = s.to_string();
+    }
+    if let Some(s) = lookup_yaml_flat_or_path(patch, "recognizer/patterns/punct", &["recognizer", "patterns", "punct"]).and_then(|v| v.as_str()) {
+        if s.trim().is_empty() {
+            toggles.wx_slash_symbols = false;
+        }
+    }
+    if let Some(b) = lookup_yaml_flat_or_path(patch, "partial_commit/control_digits", &["partial_commit", "control_digits"]).and_then(|v| v.as_bool()) {
+        toggles.wx_partial_commit = b;
+    }
+    if let Some(n) = lookup_yaml_flat_or_path(patch, "translator/core_word_length", &["translator", "core_word_length"]).and_then(|v| v.as_u64()) {
+        if n == 0 {
+            toggles.wx_auto_phrase = false;
+        }
+    } else if let Some(b) = lookup_yaml_flat_or_path(patch, "add_user_dict/enable_auto_phrase", &["add_user_dict", "enable_auto_phrase"]).and_then(|v| v.as_bool()) {
+        if !b {
+            toggles.wx_auto_phrase = false;
+        }
+    }
+    if let Some(s) = lookup_yaml_flat_or_path(patch, "recognizer/patterns/url", &["recognizer", "patterns", "url"]).and_then(|v| v.as_str()) {
+        if s.trim().is_empty() {
+            toggles.wx_url_email_recognizer = false;
+        }
+    } else if let Some(s) = lookup_yaml_flat_or_path(patch, "recognizer/patterns/email", &["recognizer", "patterns", "email"]).and_then(|v| v.as_str()) {
+        if s.trim().is_empty() {
+            toggles.wx_url_email_recognizer = false;
+        }
+    }
+}
+
+fn append_wanxiang_engine_toggles_yaml(wx_yaml: &mut String, toggles: &RimeIceToggles) {
+    let mut header_written = false;
+    let mut ensure_header = |buf: &mut String| {
+        if !header_written {
+            buf.push_str("\n  # 万象底层输入特性开关\n");
+            header_written = true;
+        }
+    };
+    if !toggles.wx_enable_completion {
+        ensure_header(wx_yaml);
+        wx_yaml.push_str("  \"translator/enable_completion\": false\n");
+    }
+    if !toggles.wx_english_completion {
+        ensure_header(wx_yaml);
+        wx_yaml.push_str("  \"wanxiang_english/enable_completion\": false\n");
+        wx_yaml.push_str("  \"wanxiang_mixedcode/enable_completion\": false\n");
+    }
+    let sp = toggles.wx_english_spacing.trim();
+    if matches!(sp, "off" | "before" | "after") {
+        ensure_header(wx_yaml);
+        wx_yaml.push_str(&format!("  \"wanxiang_english/english_spacing\": \"{}\"\n", sp));
+    }
+    if !toggles.wx_slash_symbols {
+        ensure_header(wx_yaml);
+        wx_yaml.push_str("  \"speller/alphabet\": \"zyxwvutsrqponmlkjihgfedcbaZYXWVUTSRQPONMLKJIHGFEDCBA1234567890`;\\\\\"\n");
+        wx_yaml.push_str("  \"speller/initials\": \"zyxwvutsrqponmlkjihgfedcbaZYXWVUTSRQPONMLKJIHGFEDCBA\"\n");
+        wx_yaml.push_str("  \"recognizer/patterns/punct\": \"\"\n");
+        wx_yaml.push_str("  \"recognizer/patterns/super_sym\": \"\"\n");
+        wx_yaml.push_str("  \"recognizer/patterns/super_emoji\": \"\"\n");
+        wx_yaml.push_str("  \"recognizer/patterns/super_sym_pre\": \"\"\n");
+        wx_yaml.push_str("  \"recognizer/patterns/super_emoji_pre\": \"\"\n");
+        wx_yaml.push_str("  \"recognizer/patterns/htj\": \"\"\n");
+        wx_yaml.push_str("  \"recognizer/patterns/sjc\": \"\"\n");
+    }
+    if !toggles.wx_partial_commit {
+        ensure_header(wx_yaml);
+        wx_yaml.push_str("  \"partial_commit/control_digits\": false\n");
+    }
+    if !toggles.wx_auto_phrase {
+        ensure_header(wx_yaml);
+        wx_yaml.push_str("  \"translator/core_word_length\": 0\n");
+        wx_yaml.push_str("  \"add_user_dict/enable_auto_phrase\": false\n");
+    }
+    if !toggles.wx_url_email_recognizer {
+        ensure_header(wx_yaml);
+        wx_yaml.push_str("  \"recognizer/patterns/url\": \"\"\n");
+        wx_yaml.push_str("  \"recognizer/patterns/email\": \"\"\n");
     }
 }
 
@@ -4754,6 +4867,9 @@ pub fn get_schema_toggles_and_fuzzy(user_dir: &str, schema_id: &str) -> SchemaSt
                 }
 
                 if let Some(patch) = val.get("patch") {
+                    if schema_id.starts_with("wanxiang") {
+                        read_wanxiang_engine_toggles_from_patch(patch, &mut toggles);
+                    }
                     if let Some(dc) = patch.get("dict_comment_filter") {
                         if let Some(b) = dc.get("enable_chinese_to_english").and_then(|v| v.as_bool()) {
                             toggles.dict_comment_chinese_to_english = b;
@@ -5369,6 +5485,9 @@ pub fn load_unified_config(user_dir: &str) -> UnifiedFullConfig {
                     }
 
                     if let Some(patch) = val.get("patch") {
+                        if sid.starts_with("wanxiang") {
+                            read_wanxiang_engine_toggles_from_patch(patch, &mut rime_ice_toggles);
+                        }
                         if let Some(dc) = patch.get("dict_comment_filter") {
                             if let Some(b) = dc.get("enable_chinese_to_english").and_then(|v| v.as_bool()) {
                                 rime_ice_toggles.dict_comment_chinese_to_english = b;
@@ -6813,6 +6932,7 @@ pub fn save_unified_config(user_dir: &str, config: UnifiedFullConfig) -> Result<
             wx_yaml.push_str(&build_effective_page_keys_yaml(user_dir, wx_id, &config.key_bindings.page_up_down_keys));
             wx_yaml.push_str(&custom_punct_yaml_block);
             wx_yaml.push_str(stats_filter_block);
+            append_wanxiang_engine_toggles_yaml(&mut wx_yaml, &config.rime_ice_toggles);
             wx_yaml.push_str(&custom_lua_yaml_block);
             wx_yaml.push_str(&shi_emoji_schema_block);
             append_sorting_and_pin_patch(&mut wx_yaml, &config.rime_ice_toggles, false, false);

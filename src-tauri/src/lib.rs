@@ -2241,4 +2241,50 @@ GPT模型\tgpt mo xing\t100
 
         let _ = std::fs::remove_dir_all(&temp_dir);
     }
+
+    #[test]
+    fn test_wanxiang_engine_toggles_roundtrip() {
+        let temp_dir = std::env::temp_dir().join("weaseltune_test_wx_engine_toggles");
+        let _ = std::fs::remove_dir_all(&temp_dir);
+        std::fs::create_dir_all(&temp_dir).unwrap();
+        let u_str = temp_dir.to_str().unwrap();
+
+        std::fs::write(
+            temp_dir.join("wanxiang.schema.yaml"),
+            "schema:\n  schema_id: wanxiang\n  name: 万象拼音\nspeller:\n  algebra:\n    __patch:\n      - wanxiang_algebra:/base/全拼\n",
+        )
+        .unwrap();
+
+        let mut cfg = patcher::load_unified_config(u_str);
+        cfg.rime_ice_toggles.wx_enable_completion = false;
+        cfg.rime_ice_toggles.wx_english_completion = false;
+        cfg.rime_ice_toggles.wx_english_spacing = "off".to_string();
+        cfg.rime_ice_toggles.wx_slash_symbols = false;
+        cfg.rime_ice_toggles.wx_partial_commit = false;
+        cfg.rime_ice_toggles.wx_auto_phrase = false;
+        cfg.rime_ice_toggles.wx_url_email_recognizer = false;
+
+        patcher::save_unified_config(u_str, cfg).unwrap();
+
+        let saved = std::fs::read_to_string(temp_dir.join("wanxiang.custom.yaml")).unwrap();
+        patcher::validate_yaml(&saved, "wanxiang.custom.yaml").unwrap();
+        assert!(saved.contains("\"translator/enable_completion\": false"));
+        assert!(saved.contains("\"wanxiang_english/enable_completion\": false"));
+        assert!(saved.contains("\"wanxiang_english/english_spacing\": \"off\""));
+        assert!(saved.contains("\"recognizer/patterns/punct\": \"\""));
+        assert!(saved.contains("\"partial_commit/control_digits\": false"));
+        assert!(saved.contains("\"translator/core_word_length\": 0"));
+        assert!(saved.contains("\"recognizer/patterns/url\": \"\""));
+
+        let reloaded = patcher::load_unified_config(u_str);
+        assert!(!reloaded.rime_ice_toggles.wx_enable_completion);
+        assert!(!reloaded.rime_ice_toggles.wx_english_completion);
+        assert_eq!(reloaded.rime_ice_toggles.wx_english_spacing, "off");
+        assert!(!reloaded.rime_ice_toggles.wx_slash_symbols);
+        assert!(!reloaded.rime_ice_toggles.wx_partial_commit);
+        assert!(!reloaded.rime_ice_toggles.wx_auto_phrase);
+        assert!(!reloaded.rime_ice_toggles.wx_url_email_recognizer);
+
+        let _ = std::fs::remove_dir_all(&temp_dir);
+    }
 }
