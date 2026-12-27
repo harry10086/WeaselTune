@@ -116,6 +116,27 @@ pub struct WeaselStyleConfig {
     pub show_notifications: bool,
     pub global_ascii: bool,
     pub shadow_radius: u32,
+    // 小狼毫 0.18+ 常用扩展渲染与交互字段
+    #[serde(default)]
+    pub antialias_mode: Option<String>,
+    #[serde(default)]
+    pub label_format: Option<String>,
+    #[serde(default)]
+    pub mark_text: Option<String>,
+    #[serde(default)]
+    pub hover_type: Option<String>,
+    #[serde(default)]
+    pub paging_on_scroll: Option<bool>,
+    #[serde(default)]
+    pub ascii_tip_follow_cursor: Option<bool>,
+    #[serde(default)]
+    pub shadow_offset_x: Option<i32>,
+    #[serde(default)]
+    pub shadow_offset_y: Option<i32>,
+    #[serde(default)]
+    pub hilite_padding_x: Option<i32>,
+    #[serde(default)]
+    pub hilite_padding_y: Option<i32>,
 }
 
 impl Default for WeaselStyleConfig {
@@ -143,6 +164,16 @@ impl Default for WeaselStyleConfig {
             show_notifications: true,
             global_ascii: false,
             shadow_radius: 0,
+            antialias_mode: None,
+            label_format: None,
+            mark_text: None,
+            hover_type: None,
+            paging_on_scroll: None,
+            ascii_tip_follow_cursor: None,
+            shadow_offset_x: None,
+            shadow_offset_y: None,
+            hilite_padding_x: None,
+            hilite_padding_y: None,
         }
     }
 }
@@ -263,6 +294,8 @@ pub struct RimeIceToggles {
     pub super_tips: bool,        // 超级提示模块 (万象)
     pub charset_filter: bool,    // 字符集通规/全集过滤 (万象)
     pub abbrev: bool,            // 公共简码模式 (万象)
+    #[serde(default)]
+    pub user_predict_mode: String, // 万象预测开关组: ""(跟随默认) / "off"(关闭预测) / "reorder"(上下文调频) / "post"(弹出预测)
     // Octagram 上下文语言模型 (万象拼音/雾凇/薄荷)
     pub enable_grammar: bool,
     pub grammar_model: String,
@@ -340,6 +373,7 @@ impl Default for RimeIceToggles {
             super_tips: false,
             charset_filter: true,
             abbrev: true,
+            user_predict_mode: String::new(),
             enable_grammar: false,
             grammar_model: String::new(),
             grammar_collocation_max_length: 6,
@@ -4499,6 +4533,24 @@ pub fn resolve_switch_index_for_schema(user_dir: &str, schema_id: &str, switch_n
     }
 }
 
+pub fn detect_user_predict_mode(
+    val: &serde_yaml::Value,
+    user_dir: &str,
+    schema_id: &str,
+) -> Option<String> {
+    let idx = resolve_switch_index_for_schema(user_dir, schema_id, "user_predict_off")?;
+    let key = format!("switches/@{}/reset", idx);
+    let p = val.get("patch").or(Some(val))?;
+    let v = p.get(&key)?;
+    let num = v.as_u64().or_else(|| v.as_i64().map(|i| i.max(0) as u64))?;
+    match num {
+        0 => Some("off".to_string()),
+        1 => Some("reorder".to_string()),
+        2 => Some("post".to_string()),
+        _ => None,
+    }
+}
+
 pub fn detect_schema_switch_state(
     val: &serde_yaml::Value,
     user_dir: &str,
@@ -4693,6 +4745,7 @@ pub fn get_schema_toggles_and_fuzzy(user_dir: &str, schema_id: &str) -> SchemaSt
                 if let Some(b) = detect_schema_switch_state(&val, user_dir, schema_id, &["super_tips"]) { toggles.super_tips = b; }
                 if let Some(b) = detect_schema_switch_state(&val, user_dir, schema_id, &["charset_filter"]) { toggles.charset_filter = b; }
                 if let Some(b) = detect_schema_switch_state(&val, user_dir, schema_id, &["abbrev"]) { toggles.abbrev = b; }
+                if let Some(m) = detect_user_predict_mode(&val, user_dir, schema_id) { toggles.user_predict_mode = m; }
                 if !schema_id.starts_with("wanxiang") {
                     if let Some(b) = detect_spelling_hints_from_val(&val) { toggles.spelling_hints = b; }
                 }
@@ -4918,6 +4971,36 @@ pub fn load_unified_config(user_dir: &str) -> UnifiedFullConfig {
                                 "style/layout/shadow_radius" | "style/shadow_radius" | "shadow_radius" => {
                                     if let Some(u) = v.as_u64() { style.shadow_radius = u as u32; }
                                 }
+                                "style/antialias_mode" => {
+                                    if let Some(s) = v.as_str() { style.antialias_mode = Some(s.to_string()); }
+                                }
+                                "style/label_format" => {
+                                    if let Some(s) = v.as_str() { style.label_format = Some(s.to_string()); }
+                                }
+                                "style/mark_text" => {
+                                    if let Some(s) = v.as_str() { style.mark_text = Some(s.to_string()); }
+                                }
+                                "style/hover_type" => {
+                                    if let Some(s) = v.as_str() { style.hover_type = Some(s.to_string()); }
+                                }
+                                "style/paging_on_scroll" => {
+                                    if let Some(b) = v.as_bool() { style.paging_on_scroll = Some(b); }
+                                }
+                                "style/ascii_tip_follow_cursor" => {
+                                    if let Some(b) = v.as_bool() { style.ascii_tip_follow_cursor = Some(b); }
+                                }
+                                "style/layout/shadow_offset_x" => {
+                                    if let Some(i) = v.as_i64() { style.shadow_offset_x = Some(i as i32); }
+                                }
+                                "style/layout/shadow_offset_y" => {
+                                    if let Some(i) = v.as_i64() { style.shadow_offset_y = Some(i as i32); }
+                                }
+                                "style/layout/hilite_padding_x" => {
+                                    if let Some(i) = v.as_i64() { style.hilite_padding_x = Some(i as i32); }
+                                }
+                                "style/layout/hilite_padding_y" => {
+                                    if let Some(i) = v.as_i64() { style.hilite_padding_y = Some(i as i32); }
+                                }
                                 _ => {
                                     if key_str.starts_with("app_options/") {
                                         let sub = key_str.replace("app_options/", "");
@@ -5115,6 +5198,15 @@ pub fn load_unified_config(user_dir: &str) -> UnifiedFullConfig {
         if let Ok(c) = fs::read_to_string(&default_custom) {
             if let Ok(val) = serde_yaml::from_str::<serde_yaml::Value>(&c) {
                 if let Some(patch) = val.get("patch") {
+                    if let Some(ps) = patch
+                        .get("menu/page_size")
+                        .and_then(|v| v.as_u64())
+                        .or_else(|| patch.get("menu").and_then(|m| m.get("page_size")).and_then(|v| v.as_u64()))
+                    {
+                        if ps >= 1 && ps <= 10 {
+                            style.page_size = ps as u32;
+                        }
+                    }
                     if let Some(b) = detect_switch_reset(&val, "traditionalization") { rime_ice_toggles.traditionalization = b; }
                     if let Some(b) = detect_switch_reset(&val, "full_shape") { rime_ice_toggles.full_shape = b; }
                     if let Some(b) = detect_switch_reset(&val, "ascii_punct") { rime_ice_toggles.ascii_punct = b; }
@@ -5207,6 +5299,19 @@ pub fn load_unified_config(user_dir: &str) -> UnifiedFullConfig {
                     if let Some(b) = detect_switch_reset(&val, "mars") { rime_ice_toggles.mars = b; }
                     if let Some(b) = detect_switch_reset(&val, "chaifen") { rime_ice_toggles.chaifen = b; }
                     if let Some(b) = detect_switch_reset(&val, "pin_cand") { rime_ice_toggles.pin_cand = b; }
+                    if let Some(lang) = val.get("grammar").and_then(|g| g.get("language")).and_then(|v| v.as_str()) {
+                        let trimmed = lang.trim();
+                        if !trimmed.is_empty() && trimmed != "~" && trimmed != "null" {
+                            rime_ice_toggles.enable_grammar = true;
+                            rime_ice_toggles.grammar_model = trimmed.to_string();
+                            if let Some(max_l) = val.get("grammar").and_then(|g| g.get("collocation_max_length")).and_then(|v| v.as_u64()) {
+                                rime_ice_toggles.grammar_collocation_max_length = max_l as u32;
+                            }
+                            if let Some(min_l) = val.get("grammar").and_then(|g| g.get("collocation_min_length")).and_then(|v| v.as_u64()) {
+                                rime_ice_toggles.grammar_collocation_min_length = min_l as u32;
+                            }
+                        }
+                    }
                     if let Some(b) = detect_switch_reset(&val, "tone_display") { rime_ice_toggles.tone_display = b; }
                     if let Some(b) = detect_switch_reset(&val, "super_tips") { rime_ice_toggles.super_tips = b; }
                     if let Some(b) = detect_switch_reset(&val, "charset_filter") { rime_ice_toggles.charset_filter = b; }
@@ -5255,6 +5360,7 @@ pub fn load_unified_config(user_dir: &str) -> UnifiedFullConfig {
                     if let Some(b) = detect_schema_switch_state(&val, user_dir, sid, &["super_tips"]) { rime_ice_toggles.super_tips = b; }
                     if let Some(b) = detect_schema_switch_state(&val, user_dir, sid, &["charset_filter"]) { rime_ice_toggles.charset_filter = b; }
                     if let Some(b) = detect_schema_switch_state(&val, user_dir, sid, &["abbrev"]) { rime_ice_toggles.abbrev = b; }
+                    if let Some(m) = detect_user_predict_mode(&val, user_dir, sid) { rime_ice_toggles.user_predict_mode = m; }
                     if !sid.starts_with("wanxiang") {
                         if let Some(b) = detect_spelling_hints_from_val(&val) { rime_ice_toggles.spelling_hints = b; }
                     }
@@ -5286,14 +5392,42 @@ pub fn load_unified_config(user_dir: &str) -> UnifiedFullConfig {
                             }
                         }
 
-                        // Octagram 语言模型探测
-                        if let Some(lang) = patch.get("grammar/language").and_then(|v| v.as_str())
-                            .or_else(|| patch.get("grammar").and_then(|g| g.get("language")).and_then(|v| v.as_str()))
-                        {
-                            let trimmed = lang.trim();
-                            if !trimmed.is_empty() && trimmed != "~" && trimmed != "null" {
-                                rime_ice_toggles.enable_grammar = true;
-                                rime_ice_toggles.grammar_model = trimmed.to_string();
+                        // Octagram 语言模型探测（记录是否被 custom 显式覆盖）
+                        let mut grammar_explicitly_set = false;
+                        if let Some(gv) = patch.get("grammar/language").or_else(|| patch.get("grammar").and_then(|g| g.get("language"))) {
+                            grammar_explicitly_set = true;
+                            if let Some(lang) = gv.as_str() {
+                                let trimmed = lang.trim();
+                                if !trimmed.is_empty() && trimmed != "~" && trimmed != "null" {
+                                    rime_ice_toggles.enable_grammar = true;
+                                    rime_ice_toggles.grammar_model = trimmed.to_string();
+                                } else {
+                                    rime_ice_toggles.enable_grammar = false;
+                                }
+                            } else if gv.is_null() {
+                                rime_ice_toggles.enable_grammar = false;
+                            }
+                        }
+                        if !grammar_explicitly_set && !rime_ice_toggles.enable_grammar {
+                            let base_schema_path = u_path.join(format!("{}.schema.yaml", sid));
+                            if base_schema_path.exists() {
+                                if let Ok(sc) = fs::read_to_string(&base_schema_path) {
+                                    if let Ok(sval) = serde_yaml::from_str::<serde_yaml::Value>(&sc) {
+                                        if let Some(lang) = sval.get("grammar").and_then(|g| g.get("language")).and_then(|v| v.as_str()) {
+                                            let trimmed = lang.trim();
+                                            if !trimmed.is_empty() && trimmed != "~" && trimmed != "null" {
+                                                rime_ice_toggles.enable_grammar = true;
+                                                rime_ice_toggles.grammar_model = trimmed.to_string();
+                                                if let Some(max_l) = sval.get("grammar").and_then(|g| g.get("collocation_max_length")).and_then(|v| v.as_u64()) {
+                                                    rime_ice_toggles.grammar_collocation_max_length = max_l as u32;
+                                                }
+                                                if let Some(min_l) = sval.get("grammar").and_then(|g| g.get("collocation_min_length")).and_then(|v| v.as_u64()) {
+                                                    rime_ice_toggles.grammar_collocation_min_length = min_l as u32;
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
                             }
                         }
                         if let Some(max_l) = patch.get("grammar/collocation_max_length").and_then(|v| v.as_u64())
@@ -5512,6 +5646,16 @@ pub fn save_weasel_config(user_dir: &str, config: &UnifiedFullConfig) -> Result<
                         "style/spacing",
                         "style/candidate_spacing",
                         "style/shadow_radius",
+                        "style/antialias_mode",
+                        "style/label_format",
+                        "style/mark_text",
+                        "style/hover_type",
+                        "style/paging_on_scroll",
+                        "style/ascii_tip_follow_cursor",
+                        "style/layout/shadow_offset_x",
+                        "style/layout/shadow_offset_y",
+                        "style/layout/hilite_padding_x",
+                        "style/layout/hilite_padding_y",
                         "style/inline_preedit",
                         "style/display_tray_icon",
                         "show_notifications",
@@ -5636,6 +5780,40 @@ pub fn save_weasel_config(user_dir: &str, config: &UnifiedFullConfig) -> Result<
     weasel_yaml.push_str(&format!("  \"style/candidate_spacing\": {}\n", config.style.candidate_spacing));
     weasel_yaml.push_str(&format!("  \"style/shadow_radius\": {}\n", config.style.shadow_radius));
     weasel_yaml.push_str(&format!("  \"style/inline_preedit\": {}\n", config.style.inline_preedit));
+    if let Some(ref am) = config.style.antialias_mode {
+        if !am.trim().is_empty() {
+            weasel_yaml.push_str(&format!("  \"style/antialias_mode\": \"{}\"\n", yaml_escape_str(am.trim())));
+        }
+    }
+    if let Some(ref lf) = config.style.label_format {
+        weasel_yaml.push_str(&format!("  \"style/label_format\": \"{}\"\n", yaml_escape_str(lf)));
+    }
+    if let Some(ref mt) = config.style.mark_text {
+        weasel_yaml.push_str(&format!("  \"style/mark_text\": \"{}\"\n", yaml_escape_str(mt)));
+    }
+    if let Some(ref ht) = config.style.hover_type {
+        if !ht.trim().is_empty() {
+            weasel_yaml.push_str(&format!("  \"style/hover_type\": \"{}\"\n", yaml_escape_str(ht.trim())));
+        }
+    }
+    if let Some(pos) = config.style.paging_on_scroll {
+        weasel_yaml.push_str(&format!("  \"style/paging_on_scroll\": {}\n", pos));
+    }
+    if let Some(atfc) = config.style.ascii_tip_follow_cursor {
+        weasel_yaml.push_str(&format!("  \"style/ascii_tip_follow_cursor\": {}\n", atfc));
+    }
+    if let Some(ox) = config.style.shadow_offset_x {
+        weasel_yaml.push_str(&format!("  \"style/layout/shadow_offset_x\": {}\n", ox));
+    }
+    if let Some(oy) = config.style.shadow_offset_y {
+        weasel_yaml.push_str(&format!("  \"style/layout/shadow_offset_y\": {}\n", oy));
+    }
+    if let Some(px) = config.style.hilite_padding_x {
+        weasel_yaml.push_str(&format!("  \"style/layout/hilite_padding_x\": {}\n", px));
+    }
+    if let Some(py) = config.style.hilite_padding_y {
+        weasel_yaml.push_str(&format!("  \"style/layout/hilite_padding_y\": {}\n", py));
+    }
 
     weasel_yaml.push_str("\n  # 小狼毫系统集成设置\n");
     weasel_yaml.push_str(&format!("  \"style/display_tray_icon\": {}\n", config.style.display_tray_icon));
@@ -5736,6 +5914,59 @@ pub fn save_weasel_config(user_dir: &str, config: &UnifiedFullConfig) -> Result<
     validate_yaml(&weasel_yaml, "weasel.custom.yaml")?;
     fs::write(u_path.join("weasel.custom.yaml"), weasel_yaml)
         .map_err(|e| format!("写入 weasel.custom.yaml 失败: {}", e))?;
+
+    // 同步更新 default.custom.yaml（若已存在则更新，否则插入）及已启用方案 *.custom.yaml 中已有的 menu/page_size
+    // （Rime 引擎实际读取 menu/page_size，仅写 weasel.custom.yaml 的 style/page_size 不生效；
+    //   若方案补丁未显式覆写 menu/page_size，则自动继承 default.custom.yaml，避免无谓改动用户方案补丁）
+    let sync_menu_page_size = |path: &Path, page_size: u32, insert_if_missing: bool| {
+        if !path.exists() {
+            return;
+        }
+        let Ok(content) = fs::read_to_string(path) else {
+            return;
+        };
+        let target_line = format!("  \"menu/page_size\": {}", page_size);
+        let mut updated = false;
+        let mut changed = false;
+        let mut out_lines: Vec<String> = Vec::new();
+        for line in content.lines() {
+            let trimmed = line.trim();
+            if trimmed.starts_with("\"menu/page_size\":") || trimmed.starts_with("menu/page_size:") {
+                if !updated {
+                    if line != target_line {
+                        changed = true;
+                    }
+                    out_lines.push(target_line.clone());
+                    updated = true;
+                } else {
+                    changed = true;
+                }
+            } else {
+                out_lines.push(line.to_string());
+                if insert_if_missing && !updated && trimmed == "patch:" {
+                    out_lines.push(target_line.clone());
+                    updated = true;
+                    changed = true;
+                }
+            }
+        }
+        if updated && changed {
+            let mut next = out_lines.join("\n");
+            if content.ends_with('\n') {
+                next.push('\n');
+            }
+            if validate_yaml(&next, &path.to_string_lossy()).is_ok() {
+                let _ = fs::write(path, next);
+            }
+        }
+    };
+
+    sync_menu_page_size(&u_path.join("default.custom.yaml"), config.style.page_size, true);
+    for s in &config.schemas {
+        if s.enabled {
+            sync_menu_page_size(&u_path.join(format!("{}.custom.yaml", s.id)), config.style.page_size, false);
+        }
+    }
     Ok(())
 }
 
@@ -5838,8 +6069,17 @@ pub fn save_unified_config(user_dir: &str, config: UnifiedFullConfig) -> Result<
         }
     }
 
+    let only_wanxiang_active = config
+        .schemas
+        .iter()
+        .filter(|s| s.enabled)
+        .all(|s| s.id.to_lowercase().contains("wanxiang"))
+        && config.schemas.iter().any(|s| s.enabled);
+
     default_yaml.push_str("\n  # 全局基础状态重置补丁 (switches)\n");
-    default_yaml.push_str(&format!("  \"switches/@name/traditionalization/reset\": {}\n", if config.rime_ice_toggles.traditionalization { 1 } else { 0 }));
+    if !only_wanxiang_active {
+        default_yaml.push_str(&format!("  \"switches/@name/traditionalization/reset\": {}\n", if config.rime_ice_toggles.traditionalization { 1 } else { 0 }));
+    }
     default_yaml.push_str(&format!("  \"switches/@name/full_shape/reset\": {}\n", if config.rime_ice_toggles.full_shape { 1 } else { 0 }));
     default_yaml.push_str(&format!("  \"switches/@name/ascii_punct/reset\": {}\n", if config.rime_ice_toggles.ascii_punct { 1 } else { 0 }));
     if shi_emoji_active && normalize_shi_emoji_default_state(&config.shi_emoji.default_state) == "remember" {
@@ -6508,6 +6748,19 @@ pub fn save_unified_config(user_dir: &str, config: UnifiedFullConfig) -> Result<
             }
             if let Some(idx) = resolve_switch_index_for_schema(user_dir, wx_id, "abbrev") {
                 resets.insert(idx, if config.rime_ice_toggles.abbrev { 1 } else { 0 });
+            }
+            if !config.rime_ice_toggles.user_predict_mode.is_empty() {
+                if let Some(idx) = resolve_switch_index_for_schema(user_dir, wx_id, "user_predict_off") {
+                    let v = match config.rime_ice_toggles.user_predict_mode.as_str() {
+                        "off" => Some(0),
+                        "reorder" => Some(1),
+                        "post" => Some(2),
+                        _ => None,
+                    };
+                    if let Some(r) = v {
+                        resets.insert(idx, r);
+                    }
+                }
             }
 
             // 万象拼音中 tone_hint 作用于中文候选、english_chinese 作用于英文候选，二者互不冲突，可同时开启

@@ -2171,12 +2171,16 @@ GPT模型\tgpt mo xing\t100
         assert_eq!(
             std::fs::read_to_string(temp_dir.join("wanxiang.custom.yaml")).unwrap(),
             original_wx,
-            "仅保存皮肤时绝不应修改 wanxiang.custom.yaml"
+            "仅保存皮肤时绝不应修改 wanxiang.custom.yaml（未显式覆写 menu/page_size）"
         );
-        assert_eq!(
-            std::fs::read_to_string(temp_dir.join("default.custom.yaml")).unwrap(),
-            original_def,
-            "仅保存皮肤时绝不应修改 default.custom.yaml"
+        let default_after = std::fs::read_to_string(temp_dir.join("default.custom.yaml")).unwrap();
+        assert!(
+            default_after.contains("\"menu/page_size\": 5"),
+            "仅保存皮肤时应同步写入 default.custom.yaml 的 menu/page_size，使候选词个数滑块生效"
+        );
+        assert!(
+            default_after.contains("schema_list:\n    - schema: wanxiang\n"),
+            "同步 menu/page_size 时必须无损保留 default.custom.yaml 的 schema_list"
         );
 
         let _ = std::fs::remove_dir_all(&temp_dir);

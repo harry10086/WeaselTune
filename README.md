@@ -1,6 +1,16 @@
 # WeaselTune (小狼毫输入法配置中心)
 WeaselTune 是一款专为 **小狼毫（Weasel）输入法** 量身定制的现代图形化配置与管理工具。
 
+> [!Tip]
+> 万象拼音方案自定义的东西实在太多，而且和其他拼音方案相差太大，导致各种问题层出不穷，烧了很多的 token 还不能完全解决.
+> 
+> 所以我放弃了，如果万象拼音配置还有问题，希望大家用 AI 自己解决吧，如果有可能，可以提交 PR 给我来合并。
+>
+> 反正我是没想通，万象拼音并不比其他方案优秀很多，却搞了很多乱七八糟的，比如 / 换双拼部署这种，不是脱裤子放屁吗？累了，不搞他了。
+> 
+> 我一直是用小狼毫，用雾凇拼音，WeaselTune 会一直更新。
+
+
 基于 **Tauri 2.x + Rust + React + TypeScript** 构建，具备极小体积、极速启动、原生底层支持与高保真现代化视觉体验。
 ![dashboard](https://github.mianao.info/https://raw.githubusercontent.com/harry10086/picx-images-hosting/master/Rime/dashboard.webp)
 ---

@@ -85,14 +85,23 @@ export const CandidatePreview: React.FC<CandidatePreviewProps> = ({
       ? styleConfig.hilited_corner_radius
       : Math.max(0, cornerRadius - 2);
 
+  const shadowRadius = styleConfig.shadow_radius ?? 0;
+  const shadowOffsetX = styleConfig.shadow_offset_x ?? 0;
+  const shadowOffsetY = styleConfig.shadow_offset_y ?? (shadowRadius > 0 ? shadowRadius : 4);
+  const shadowColor = currentScheme.shadow_color || 'rgba(0, 0, 0, 0.35)';
+  const labelFormat = styleConfig.label_format ?? '%s';
+  const markText = styleConfig.mark_text;
+  const hilitePadX = styleConfig.hilite_padding_x ?? 12;
+  const hilitePadY = styleConfig.hilite_padding_y ?? 7;
+
   const containerStyle: React.CSSProperties = {
     backgroundColor: currentScheme.back_color,
     border: borderWidth > 0 ? `${borderWidth}px solid ${currentScheme.border_color}` : 'none',
     borderRadius: `${cornerRadius}px`,
     fontFamily: styleConfig.font_face || 'Segoe UI, Microsoft YaHei UI, sans-serif',
     boxShadow:
-      styleConfig.shadow_radius !== undefined && styleConfig.shadow_radius > 0
-        ? `0 ${styleConfig.shadow_radius * 2}px ${styleConfig.shadow_radius * 4}px rgba(0, 0, 0, 0.35)`
+      shadowRadius > 0
+        ? `${shadowOffsetX}px ${shadowOffsetY}px ${shadowRadius * 2}px ${shadowColor}`
         : '0 4px 16px rgba(0, 0, 0, 0.14)',
     padding: `${marginY}px ${marginX}px`,
     display: 'inline-flex',
@@ -329,7 +338,7 @@ export const CandidatePreview: React.FC<CandidatePreviewProps> = ({
                     display: 'flex',
                     alignItems: 'center',
                     gap: '6px',
-                    padding: '7px 12px',
+                    padding: `${hilitePadY}px ${hilitePadX}px`,
                     borderRadius: `${effectiveHilitedRadius}px`,
                     backgroundColor: candBack,
                     color: candText,
@@ -339,22 +348,35 @@ export const CandidatePreview: React.FC<CandidatePreviewProps> = ({
                     whiteSpace: 'nowrap',
                   }}
                 >
-                  {/* 高亮候选词标记条 (如 Win11 hilited_mark_color 侧边强调色条) */}
-                  {isHilited && currentScheme.hilited_mark_color && (
-                    <span
-                      style={{
-                        display: 'inline-block',
-                        width: '3px',
-                        height: '14px',
-                        borderRadius: '2px',
-                        backgroundColor: currentScheme.hilited_mark_color,
-                        marginRight: '2px',
-                        flexShrink: 0,
-                      }}
-                    />
+                  {/* 高亮候选词标记（优先遵循 mark_text；空字符串表示不显示标记条） */}
+                  {isHilited && markText !== '' && (
+                    markText ? (
+                      <span
+                        style={{
+                          color: currentScheme.hilited_mark_color || candText,
+                          marginRight: '2px',
+                          flexShrink: 0,
+                          fontSize: `${effectiveLabelPoint}pt`,
+                        }}
+                      >
+                        {markText}
+                      </span>
+                    ) : currentScheme.hilited_mark_color ? (
+                      <span
+                        style={{
+                          display: 'inline-block',
+                          width: '3px',
+                          height: '14px',
+                          borderRadius: '2px',
+                          backgroundColor: currentScheme.hilited_mark_color,
+                          marginRight: '2px',
+                          flexShrink: 0,
+                        }}
+                      />
+                    ) : null
                   )}
 
-                  {/* 序号（对齐小狼毫默认 label_format: "%s"，不额外追加英文句点） */}
+                  {/* 序号（遵循 label_format，默认 "%s"） */}
                   <span
                     style={{
                       fontFamily: styleConfig.label_font_face || styleConfig.font_face || 'inherit',
@@ -362,7 +384,7 @@ export const CandidatePreview: React.FC<CandidatePreviewProps> = ({
                       color: candLabel,
                     }}
                   >
-                    {cand.num}
+                    {labelFormat.includes('%s') ? labelFormat.replace('%s', String(cand.num)) : `${cand.num}${labelFormat}`}
                   </span>
 
                   {/* 候选字（小狼毫原生为常规字重，不对高亮项强行加粗） */}

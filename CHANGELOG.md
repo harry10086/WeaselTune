@@ -4,6 +4,22 @@
 
 ---
 
+## [v0.3.9] - 2026-12-26
+
+* 🔧 **修复外观页修改 `page_size` 不生效的问题**（响应 Issue #10）：
+  - `save_weasel_config()` 保存时现会无损同步更新 `default.custom.yaml` 的 `"menu/page_size"`（若已存在则更新，否则插入），并同步更新已启用方案 `*.custom.yaml` 中已显式覆写的 `"menu/page_size"`（未覆写的方案自动继承 `default.custom.yaml`，不无谓改动方案补丁）；
+  - `get_full_config()` 加载时从 `default.custom.yaml` 读取 `"menu/page_size"` 覆盖 `style.page_size`，与 Rime 实际生效值保持一致。
+* 🎨 **补全小狼毫 `0.18+` 高级渲染字段、模拟器联动与字体检测**（响应 Issue #10）：
+  - `WeaselStyleConfig` 补全 `antialias_mode`、`hover_type`、`label_format`、`mark_text`、`paging_on_scroll`、`ascii_tip_follow_cursor`、`shadow_offset_x/y`、`hilite_padding_x/y` 读写支持，并在「外观与皮肤」新增 **「高级渲染与交互（小狼毫 0.18+）」** 全宽卡片；
+  - 实时候选框模拟器联动支持 `label_format`（如 `%s.`）、`mark_text`（空字符串时隐藏标记条）、`shadow_offset_x/y` + `shadow_color` 与 `hilite_padding_x/y`；
+  - 推荐字体快捷按钮对照 `systemFonts` 检测，本机未安装的字体自动置灰并标注 **`(未安装)`**（悬停提示可能会回退至系统默认字体）。
+* 📚 **修复万象 `custom_phrase.dict.yaml` 读取与统计**（响应 Issue #10）：
+  - 新增 `.dict.yaml` 头部跳过解析（`...` 之前），万象方案下若不存在 `custom_phrase.txt`，自定义短语列表与仪表盘统计均自动回退读取/计数 `custom_phrase.dict.yaml`。
+* ✨ **补全万象专属细节**（响应 Issue #10）：
+  - 新增万象 **`user_predict`（上下文学习与预测）** 默认开关配置，支持「方案默认 / 关闭预测 / 上下文调频 / 弹出预测」四档切换；
+  - 仅启用万象方案时，不再向 `default.custom.yaml` 写入无效的 `"switches/@name/traditionalization/reset"`；
+  - 未生成 `wanxiang.custom.yaml` 时自动回退探测基础 `*.schema.yaml` 内置的 `grammar.language`（及搭配长度参数），修复仪表盘误报「当前未启用语言模型」的问题。
+
 ## [v0.3.8] - 2026-12-25
 
 * 🇯🇵 **接入雾凇拼音「中文 → 日文释义」开关（与中译英互斥）**：

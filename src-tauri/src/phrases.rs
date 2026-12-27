@@ -110,13 +110,44 @@ pub fn parse_phrase_content(content: &str) -> (Vec<CustomPhraseItem>, Vec<String
     (items, header_comments)
 }
 
-/// 统计某个短语文件内的有效词条数量
+/// 跳过 Rime `.dict.yaml` 的 YAML 头部（直到 `...` 单独一行）
+fn strip_dict_yaml_header(content: &str) -> (&str, Vec<String>) {
+    let mut header_lines = Vec::new();
+    let mut offset = 0usize;
+    let mut found_end = false;
+    for line in content.split_inclusive('\n') {
+        let trimmed = line.trim();
+        header_lines.push(line.trim_end_matches(&['\r', '\n'][..]).to_string());
+        offset += line.len();
+        if trimmed == "..." {
+            found_end = true;
+            break;
+        }
+    }
+    if found_end {
+        (&content[offset..], header_lines)
+    } else {
+        (content, Vec::new())
+    }
+}
+
+/// 统计某个短语文件内的有效词条数量（自动兼容 `.dict.yaml` 头部）
 pub fn count_phrase_file_lines(path: &Path) -> usize {
     if !path.exists() {
         return 0;
     }
     if let Ok(content) = fs::read_to_string(path) {
-        content
+        let is_dict_yaml = path
+            .file_name()
+            .and_then(|n| n.to_str())
+            .map(|s| s.ends_with(".dict.yaml"))
+            .unwrap_or(false);
+        let body = if is_dict_yaml {
+            strip_dict_yaml_header(&content).0
+        } else {
+            &content
+        };
+        body
             .lines()
             .filter(|l| {
                 let t = l.trim();
@@ -128,15 +159,17 @@ pub fn count_phrase_file_lines(path: &Path) -> usize {
     }
 }
 
-/// 获取全拼与双拼短语文件的状态汇总
+/// 获取全拼与双拼短语文件的状态汇总（万象方案且无 custom_phrase.txt 时回退识别 custom_phrase.dict.yaml）
 pub fn list_phrase_files_info(user_dir: &str, active_schema_id: &str) -> Vec<PhraseFileInfo> {
     let recommended = get_recommended_phrase_file(user_dir, active_schema_id);
     let u_path = Path::new(user_dir);
 
     let double_path = u_path.join("custom_phrase_double.txt");
     let single_path = u_path.join("custom_phrase.txt");
+    let dict_yaml_path = u_path.join("custom_phrase.dict.yaml");
+    let is_wanxiang = active_schema_id.to_lowercase().contains("wanxiang");
 
-    vec![
+    let mut list = vec![
         PhraseFileInfo {
             file_name: "custom_phrase.txt".to_string(),
             exists: single_path.exists(),
@@ -151,7 +184,17 @@ pub fn list_phrase_files_info(user_dir: &str, active_schema_id: &str) -> Vec<Phr
             is_recommended: recommended == "custom_phrase_double.txt",
             description: "双拼专用自定义短语（适用于小鹤双拼、自然码双拼、微软双拼等双拼方案）".to_string(),
         },
-    ]
+    ];
+    if is_wanxiang || dict_yaml_path.exists() {
+        list.push(PhraseFileInfo {
+            file_name: "custom_phrase.dict.yaml".to_string(),
+            exists: dict_yaml_path.exists(),
+            phrase_count: count_phrase_file_lines(&dict_yaml_path),
+            is_recommended: is_wanxiang && !single_path.exists() && dict_yaml_path.exists(),
+            description: "万象拼音自定义短语词典（YAML 格式，由 custom_phrase.txt 同步生成）".to_string(),
+        });
+    }
+    list
 }
 
 /// 读取指定或智能推荐的自定义短语文件，返回 (条目, 注释, 实际使用的文件名)
@@ -160,26 +203,46 @@ pub fn read_custom_phrases(
     target_file: Option<&str>,
     active_schema_id: Option<&str>,
 ) -> (Vec<CustomPhraseItem>, Vec<String>, String) {
+    let schema_id = active_schema_id.unwrap_or("");
+    let is_wanxiang = schema_id.to_lowercase().contains("wanxiang");
     let file_name = if let Some(f) = target_file {
         if !f.trim().is_empty() {
             f.trim().to_string()
         } else {
-            get_recommended_phrase_file(user_dir, active_schema_id.unwrap_or(""))
+            get_recommended_phrase_file(user_dir, schema_id)
         }
     } else {
-        get_recommended_phrase_file(user_dir, active_schema_id.unwrap_or(""))
+        get_recommended_phrase_file(user_dir, schema_id)
     };
 
-    let p = Path::new(user_dir).join(&file_name);
+    let u_path = Path::new(user_dir);
+    let mut actual_name = file_name.clone();
+    let mut p = u_path.join(&actual_name);
+    // 万象方案下若 custom_phrase.txt 不存在，自动回退读取 custom_phrase.dict.yaml
+    if !p.exists() && is_wanxiang && actual_name == "custom_phrase.txt" {
+        let dict_p = u_path.join("custom_phrase.dict.yaml");
+        if dict_p.exists() {
+            actual_name = "custom_phrase.dict.yaml".to_string();
+            p = dict_p;
+        }
+    }
     if !p.exists() {
-        return (Vec::new(), Vec::new(), file_name);
+        return (Vec::new(), Vec::new(), actual_name);
     }
 
     if let Ok(content) = fs::read_to_string(&p) {
-        let (items, comments) = parse_phrase_content(&content);
-        (items, comments, file_name)
+        if actual_name.ends_with(".dict.yaml") {
+            let (body, header) = strip_dict_yaml_header(&content);
+            let (items, mut comments) = parse_phrase_content(body);
+            let mut merged = header;
+            merged.append(&mut comments);
+            (items, merged, actual_name)
+        } else {
+            let (items, comments) = parse_phrase_content(&content);
+            (items, comments, actual_name)
+        }
     } else {
-        (Vec::new(), Vec::new(), file_name)
+        (Vec::new(), Vec::new(), actual_name)
     }
 }
 

@@ -72,6 +72,16 @@ export interface WeaselStyleConfig {
   show_notifications?: boolean;
   global_ascii?: boolean;
   shadow_radius?: number;
+  antialias_mode?: string;
+  label_format?: string;
+  mark_text?: string;
+  hover_type?: string;
+  paging_on_scroll?: boolean;
+  ascii_tip_follow_cursor?: boolean;
+  shadow_offset_x?: number;
+  shadow_offset_y?: number;
+  hilite_padding_x?: number;
+  hilite_padding_y?: number;
 }
 
 export interface AppOptionItem {
@@ -149,6 +159,7 @@ export interface RimeIceToggles {
   super_tips?: boolean;      // 超级实时数据提示区 (万象)
   charset_filter?: boolean;  // 字符集过滤 (万象: 8105通规 / 全字表)
   abbrev?: boolean;          // 公共简码加速匹配 (万象)
+  user_predict_mode?: string; // 万象预测开关组: "" / "off" / "reorder" / "post"
   // Octagram 语言模型
   enable_grammar?: boolean;  // 上下文语言模型开关
   grammar_model?: string;    // 模型标识名 (如 wanxiang-lts-zh-hans)

@@ -2143,6 +2143,60 @@ export const RimeIceView: React.FC<RimeIceViewProps> = ({
             </div>
           )}
 
+          {isWanxiang && (
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '12px', padding: '14px 16px', borderRadius: '10px', backgroundColor: 'var(--bg-tertiary)', border: '1px solid var(--border)', gridColumn: '1 / -1' }}>
+              <div style={{ minWidth: 0 }}>
+                <div style={{ fontSize: '14px', fontWeight: 700, color: 'var(--text-main)', marginBottom: '2px' }}>
+                  上下文学习与预测 (user_predict)
+                </div>
+                <div style={{ fontSize: '12px', color: 'var(--text-dim)' }}>
+                  控制万象上屏后的默认预测行为：关闭预测 / 上下文调频 / 弹出预测
+                </div>
+              </div>
+              <div
+                style={{
+                  display: 'inline-flex',
+                  padding: '3px',
+                  borderRadius: '8px',
+                  backgroundColor: 'var(--bg-primary)',
+                  border: '1px solid var(--border)',
+                  gap: '2px',
+                  flexShrink: 0,
+                }}
+              >
+                {[
+                  { id: '', label: '方案默认' },
+                  { id: 'off', label: '关闭预测' },
+                  { id: 'reorder', label: '上下文调频' },
+                  { id: 'post', label: '弹出预测' },
+                ].map((opt) => {
+                  const isActive = (toggles.user_predict_mode || '') === opt.id;
+                  return (
+                    <button
+                      key={opt.id || 'default'}
+                      type="button"
+                      onClick={() => updateToggles({ user_predict_mode: opt.id })}
+                      style={{
+                        padding: '5px 11px',
+                        borderRadius: '6px',
+                        border: 'none',
+                        fontSize: '12px',
+                        fontWeight: isActive ? 700 : 500,
+                        cursor: 'pointer',
+                        backgroundColor: isActive ? 'rgba(56, 189, 248, 0.2)' : 'transparent',
+                        color: isActive ? '#38bdf8' : 'var(--text-dim)',
+                        whiteSpace: 'nowrap',
+                        transition: 'all 0.15s ease',
+                      }}
+                    >
+                      {opt.label}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+
           {/* Octagram 上下文语言模型卡片 (雾凇全拼与双拼 / 万象 / 白霜 / 薄荷 / 本地检测到模型) */}
           {(isWanxiang || isIce || isFrost || isMint || availableGrammarModels.length > 0) && (
             <div

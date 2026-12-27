@@ -1157,19 +1157,28 @@ hilited_candidate_label_color: 0xFFD9F99D`;
                   'Cascadia Code',
                 ].map((f) => {
                   const isCurrent = styleConfig.font_face.trim().toLowerCase() === f.toLowerCase();
+                  const isInstalled =
+                    systemFonts.length === 0 ||
+                    systemFonts.some((sf) => sf.toLowerCase() === f.toLowerCase());
                   return (
                     <button
                       key={f}
                       type="button"
                       onClick={() => updateStyle({ font_face: f })}
+                      title={
+                        isInstalled
+                          ? `点击切换主字体为 ${f}`
+                          : `本机未检测到字体「${f}」，选中后小狼毫可能会静默回退至系统默认字体`
+                      }
                       style={{
                         fontSize: '11px',
                         fontWeight: isCurrent ? 700 : 500,
                         padding: '4px 10px',
                         borderRadius: '6px',
                         backgroundColor: isCurrent ? 'var(--accent-glow)' : 'var(--bg-elevated)',
-                        color: isCurrent ? 'var(--accent)' : 'var(--text-main)',
+                        color: isCurrent ? 'var(--accent)' : (isInstalled ? 'var(--text-main)' : 'var(--text-dim)'),
                         border: isCurrent ? '1px solid var(--accent)' : '1px solid var(--border)',
+                        opacity: isInstalled || isCurrent ? 1 : 0.72,
                         cursor: 'pointer',
                         display: 'flex',
                         alignItems: 'center',
@@ -1178,6 +1187,7 @@ hilited_candidate_label_color: 0xFFD9F99D`;
                     >
                       {isCurrent && <Check size={12} />}
                       {f}
+                      {!isInstalled && ' (未安装)'}
                     </button>
                   );
                 })}
@@ -1655,6 +1665,167 @@ hilited_candidate_label_color: 0xFFD9F99D`;
           </div>
         </div>
         </div>
+        </div>
+
+        {/* 高级渲染与交互（小狼毫 0.18+ 常用扩展字段，全宽对称卡片） */}
+        <div className="glass-panel glow-card" style={{ padding: '22px', borderRadius: '14px', display: 'flex', flexDirection: 'column', gap: '16px' }}>
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '8px' }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '10px', fontSize: '16px', fontWeight: 700, color: 'var(--text-main)' }}>
+              <Sliders size={18} color="#a78bfa" />
+              <span>高级渲染与交互（小狼毫 0.18+）</span>
+            </div>
+            <span style={{ fontSize: '12px', color: 'var(--text-dim)' }}>留空或默认项将不强行覆盖小狼毫主题默认值</span>
+          </div>
+
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: '14px' }}>
+            <div>
+              <label style={{ display: 'block', fontSize: '12px', fontWeight: 600, color: 'var(--text-muted)', marginBottom: '6px' }}>
+                抗锯齿模式 (antialias_mode)
+              </label>
+              <select
+                value={styleConfig.antialias_mode || ''}
+                onChange={(e) => updateStyle({ antialias_mode: e.target.value || undefined })}
+                style={{ width: '100%', padding: '8px 10px', borderRadius: '8px', backgroundColor: 'var(--bg-elevated)', color: 'var(--text-main)', border: '1px solid var(--border)', fontSize: '13px' }}
+              >
+                <option value="">跟随主题默认</option>
+                <option value="default">default</option>
+                <option value="force_dword">force_dword</option>
+                <option value="cleartype">cleartype</option>
+                <option value="grayscale">grayscale</option>
+                <option value="aliased">aliased</option>
+              </select>
+            </div>
+
+            <div>
+              <label style={{ display: 'block', fontSize: '12px', fontWeight: 600, color: 'var(--text-muted)', marginBottom: '6px' }}>
+                悬停高亮 (hover_type)
+              </label>
+              <select
+                value={styleConfig.hover_type || ''}
+                onChange={(e) => updateStyle({ hover_type: e.target.value || undefined })}
+                style={{ width: '100%', padding: '8px 10px', borderRadius: '8px', backgroundColor: 'var(--bg-elevated)', color: 'var(--text-main)', border: '1px solid var(--border)', fontSize: '13px' }}
+              >
+                <option value="">跟随主题默认</option>
+                <option value="none">none（无悬停效果）</option>
+                <option value="semi_hilite">semi_hilite（半高亮）</option>
+                <option value="hilite">hilite（完全高亮）</option>
+              </select>
+            </div>
+
+            <div>
+              <label style={{ display: 'block', fontSize: '12px', fontWeight: 600, color: 'var(--text-muted)', marginBottom: '6px' }}>
+                序号格式 (label_format)
+              </label>
+              <input
+                type="text"
+                value={styleConfig.label_format ?? ''}
+                placeholder="默认 %s，如 %s."
+                onChange={(e) => updateStyle({ label_format: e.target.value === '' ? undefined : e.target.value })}
+                className="mono"
+                style={{ width: '100%', padding: '8px 10px', borderRadius: '8px', backgroundColor: 'var(--bg-elevated)', color: 'var(--text-main)', border: '1px solid var(--border)', fontSize: '13px', boxSizing: 'border-box' }}
+              />
+            </div>
+
+            <div>
+              <label style={{ display: 'block', fontSize: '12px', fontWeight: 600, color: 'var(--text-muted)', marginBottom: '6px' }}>
+                高亮标记文本 (mark_text)
+              </label>
+              <input
+                type="text"
+                value={styleConfig.mark_text ?? ''}
+                placeholder="留空不覆写，如 | 或 ›"
+                onChange={(e) => updateStyle({ mark_text: e.target.value })}
+                className="mono"
+                style={{ width: '100%', padding: '8px 10px', borderRadius: '8px', backgroundColor: 'var(--bg-elevated)', color: 'var(--text-main)', border: '1px solid var(--border)', fontSize: '13px', boxSizing: 'border-box' }}
+              />
+            </div>
+          </div>
+
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(150px, 1fr))', gap: '14px' }}>
+            <div>
+              <label style={{ display: 'block', fontSize: '12px', fontWeight: 600, color: 'var(--text-muted)', marginBottom: '6px' }}>
+                阴影水平偏移 (shadow_offset_x)
+              </label>
+              <input
+                type="number"
+                value={styleConfig.shadow_offset_x ?? ''}
+                placeholder="默认"
+                onChange={(e) => updateStyle({ shadow_offset_x: e.target.value === '' ? undefined : parseInt(e.target.value, 10) })}
+                style={{ width: '100%', padding: '8px 10px', borderRadius: '8px', backgroundColor: 'var(--bg-elevated)', color: 'var(--text-main)', border: '1px solid var(--border)', fontSize: '13px', boxSizing: 'border-box' }}
+              />
+            </div>
+
+            <div>
+              <label style={{ display: 'block', fontSize: '12px', fontWeight: 600, color: 'var(--text-muted)', marginBottom: '6px' }}>
+                阴影垂直偏移 (shadow_offset_y)
+              </label>
+              <input
+                type="number"
+                value={styleConfig.shadow_offset_y ?? ''}
+                placeholder="默认"
+                onChange={(e) => updateStyle({ shadow_offset_y: e.target.value === '' ? undefined : parseInt(e.target.value, 10) })}
+                style={{ width: '100%', padding: '8px 10px', borderRadius: '8px', backgroundColor: 'var(--bg-elevated)', color: 'var(--text-main)', border: '1px solid var(--border)', fontSize: '13px', boxSizing: 'border-box' }}
+              />
+            </div>
+
+            <div>
+              <label style={{ display: 'block', fontSize: '12px', fontWeight: 600, color: 'var(--text-muted)', marginBottom: '6px' }}>
+                高亮水平内距 (hilite_padding_x)
+              </label>
+              <input
+                type="number"
+                value={styleConfig.hilite_padding_x ?? ''}
+                placeholder="默认"
+                onChange={(e) => updateStyle({ hilite_padding_x: e.target.value === '' ? undefined : parseInt(e.target.value, 10) })}
+                style={{ width: '100%', padding: '8px 10px', borderRadius: '8px', backgroundColor: 'var(--bg-elevated)', color: 'var(--text-main)', border: '1px solid var(--border)', fontSize: '13px', boxSizing: 'border-box' }}
+              />
+            </div>
+
+            <div>
+              <label style={{ display: 'block', fontSize: '12px', fontWeight: 600, color: 'var(--text-muted)', marginBottom: '6px' }}>
+                高亮垂直内距 (hilite_padding_y)
+              </label>
+              <input
+                type="number"
+                value={styleConfig.hilite_padding_y ?? ''}
+                placeholder="默认"
+                onChange={(e) => updateStyle({ hilite_padding_y: e.target.value === '' ? undefined : parseInt(e.target.value, 10) })}
+                style={{ width: '100%', padding: '8px 10px', borderRadius: '8px', backgroundColor: 'var(--bg-elevated)', color: 'var(--text-main)', border: '1px solid var(--border)', fontSize: '13px', boxSizing: 'border-box' }}
+              />
+            </div>
+          </div>
+
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(260px, 1fr))', gap: '14px', paddingTop: '6px', borderTop: '1px solid var(--border)' }}>
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '12px' }}>
+              <div>
+                <div style={{ fontSize: '13px', fontWeight: 700, color: 'var(--text-main)' }}>滚轮翻页 (paging_on_scroll)</div>
+                <div style={{ fontSize: '12px', color: 'var(--text-dim)' }}>在候选框上滚动鼠标滚轮时切换上下页</div>
+              </div>
+              <label className="toggle-switch" style={{ flexShrink: 0 }}>
+                <input
+                  type="checkbox"
+                  checked={styleConfig.paging_on_scroll ?? false}
+                  onChange={(e) => updateStyle({ paging_on_scroll: e.target.checked })}
+                />
+                <span className="slider"></span>
+              </label>
+            </div>
+
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '12px' }}>
+              <div>
+                <div style={{ fontSize: '13px', fontWeight: 700, color: 'var(--text-main)' }}>状态提示跟随光标 (ascii_tip_follow_cursor)</div>
+                <div style={{ fontSize: '12px', color: 'var(--text-dim)' }}>切换中英文时的状态提示贴近输入光标显示</div>
+              </div>
+              <label className="toggle-switch" style={{ flexShrink: 0 }}>
+                <input
+                  type="checkbox"
+                  checked={styleConfig.ascii_tip_follow_cursor ?? false}
+                  onChange={(e) => updateStyle({ ascii_tip_follow_cursor: e.target.checked })}
+                />
+                <span className="slider"></span>
+              </label>
+            </div>
+          </div>
         </div>
       </div>
 

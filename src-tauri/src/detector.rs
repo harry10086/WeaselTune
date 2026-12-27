@@ -283,10 +283,16 @@ pub fn inspect_environment() -> EnvironmentStatus {
     let is_double_pinyin = crate::phrases::is_schema_double_pinyin(&active_schema_id, &rime_user_dir);
     let recommended_phrase_file = crate::phrases::get_recommended_phrase_file(&rime_user_dir, &active_schema_id);
 
-    // 统计推荐短语文件的词条数（如果推荐文件不存在，尝试回退统计另一个存在的文件）
+    // 统计推荐短语文件的词条数（如果推荐文件不存在，万象方案优先回退 custom_phrase.dict.yaml，否则回退另一个 txt 文件）
+    let mut recommended_phrase_file = recommended_phrase_file;
     let target_phrase_path = user_path.join(&recommended_phrase_file);
     let total_phrases_count = if target_phrase_path.exists() {
         crate::phrases::count_phrase_file_lines(&target_phrase_path)
+    } else if active_schema_id.to_lowercase().contains("wanxiang")
+        && user_path.join("custom_phrase.dict.yaml").exists()
+    {
+        recommended_phrase_file = "custom_phrase.dict.yaml".to_string();
+        crate::phrases::count_phrase_file_lines(&user_path.join("custom_phrase.dict.yaml"))
     } else {
         let fallback_file = if recommended_phrase_file == "custom_phrase_double.txt" {
             "custom_phrase.txt"
