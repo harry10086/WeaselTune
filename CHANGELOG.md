@@ -4,6 +4,13 @@
 
 ---
 
+## [v0.4.0] - 2026-12-28
+
+* 🛠️ **修复雾凇修改版重装后「中译英 / 中译日」开关显示与实际不一致的问题**：
+  - `get_schema_toggles_and_fuzzy` 与 `get_full_config` 现会同步读取基础 `*.schema.yaml` 中的 `dict_comment_filter` 与 `dict_lang` 开关默认值并消歧（避免 `rime_ice.schema.yaml` 默认 `dict_lang: reset: 1` 为中译日时界面误显为「中→英」）；存在 `rime_ice.custom.yaml` 时仍以用户补丁覆盖为准。
+* 🛡️ **为 `WeaselServer.exe /q` 退出增加 2 秒超时保护**（合入 PR #11，感谢 `@ParadoxRin`）：
+  - 将 `stop_weasel_server()` 中的阻塞式 `quit_cmd.status()` 替换为 `spawn()` + `try_wait()` 轮询并设置 2 秒超时，超时后主动终止进程，避免权限不一致或 IPC 无响应时永久挂起。
+
 ## [v0.3.9] - 2026-12-26
 
 * 🔧 **修复外观页修改 `page_size` 不生效的问题**（响应 Issue #10）：

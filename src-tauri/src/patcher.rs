@@ -4695,6 +4695,33 @@ pub fn get_schema_toggles_and_fuzzy(user_dir: &str, schema_id: &str) -> SchemaSt
                 if let Some(b) = detect_switch_reset(&val, "super_tips") { toggles.super_tips = b; }
                 if let Some(b) = detect_switch_reset(&val, "charset_filter") { toggles.charset_filter = b; }
                 if let Some(b) = detect_switch_reset(&val, "abbrev") { toggles.abbrev = b; }
+                if let Some(dc) = val.get("dict_comment_filter") {
+                    if let Some(b) = dc.get("enable_chinese_to_english").and_then(|v| v.as_bool()) {
+                        toggles.dict_comment_chinese_to_english = b;
+                    }
+                    if let Some(b) = dc.get("enable_chinese_to_japanese").and_then(|v| v.as_bool()) {
+                        toggles.dict_comment_chinese_to_japanese = b;
+                    }
+                    if let Some(b) = dc.get("enable_english_to_chinese").and_then(|v| v.as_bool()) {
+                        toggles.dict_comment_english_to_chinese = b;
+                    }
+                    if let Some(u) = dc.get("max_defs").and_then(|v| v.as_u64()) {
+                        toggles.dict_comment_max_defs = u as u32;
+                    }
+                    if let Some(u) = dc.get("max_length").and_then(|v| v.as_u64()) {
+                        toggles.dict_comment_max_length = u as u32;
+                    }
+                    if toggles.dict_comment_chinese_to_english && toggles.dict_comment_chinese_to_japanese {
+                        let use_ja = detect_switch_reset(&val, "dict_lang").unwrap_or(false);
+                        toggles.dict_comment_chinese_to_japanese = use_ja;
+                        toggles.dict_comment_chinese_to_english = !use_ja;
+                    }
+                } else if let Some(use_ja) = detect_switch_reset(&val, "dict_lang") {
+                    if toggles.dict_comment_chinese_to_english {
+                        toggles.dict_comment_chinese_to_japanese = use_ja;
+                        toggles.dict_comment_chinese_to_english = !use_ja;
+                    }
+                }
 
                 // 探测自带的拼音运算
                 if let Some(algebra) = val.get("speller").and_then(|s| s.get("algebra")) {
@@ -5320,6 +5347,33 @@ pub fn load_unified_config(user_dir: &str) -> UnifiedFullConfig {
                         if let Some(b) = detect_spelling_hints_from_val(&val) { rime_ice_toggles.spelling_hints = b; }
                     }
                     if let Some(b) = detect_switch_reset(&val, "dict_comment") { rime_ice_toggles.dict_comment = b; }
+                    if let Some(dc) = val.get("dict_comment_filter") {
+                        if let Some(b) = dc.get("enable_chinese_to_english").and_then(|v| v.as_bool()) {
+                            rime_ice_toggles.dict_comment_chinese_to_english = b;
+                        }
+                        if let Some(b) = dc.get("enable_chinese_to_japanese").and_then(|v| v.as_bool()) {
+                            rime_ice_toggles.dict_comment_chinese_to_japanese = b;
+                        }
+                        if let Some(b) = dc.get("enable_english_to_chinese").and_then(|v| v.as_bool()) {
+                            rime_ice_toggles.dict_comment_english_to_chinese = b;
+                        }
+                        if let Some(u) = dc.get("max_defs").and_then(|v| v.as_u64()) {
+                            rime_ice_toggles.dict_comment_max_defs = u as u32;
+                        }
+                        if let Some(u) = dc.get("max_length").and_then(|v| v.as_u64()) {
+                            rime_ice_toggles.dict_comment_max_length = u as u32;
+                        }
+                        if rime_ice_toggles.dict_comment_chinese_to_english && rime_ice_toggles.dict_comment_chinese_to_japanese {
+                            let use_ja = detect_switch_reset(&val, "dict_lang").unwrap_or(false);
+                            rime_ice_toggles.dict_comment_chinese_to_japanese = use_ja;
+                            rime_ice_toggles.dict_comment_chinese_to_english = !use_ja;
+                        }
+                    } else if let Some(use_ja) = detect_switch_reset(&val, "dict_lang") {
+                        if rime_ice_toggles.dict_comment_chinese_to_english {
+                            rime_ice_toggles.dict_comment_chinese_to_japanese = use_ja;
+                            rime_ice_toggles.dict_comment_chinese_to_english = !use_ja;
+                        }
+                    }
                     detect_sorting_and_pin_from_val(&val, &mut rime_ice_toggles, &mut has_custom_pin, false);
                 }
             }
