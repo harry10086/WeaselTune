@@ -6,8 +6,10 @@
 
 ## [v0.4.0] - 2026-12-28
 
-* 🛠️ **修复雾凇修改版重装后「中译英 / 中译日」开关显示与实际不一致的问题**：
-  - `get_schema_toggles_and_fuzzy` 与 `get_full_config` 现会同步读取基础 `*.schema.yaml` 中的 `dict_comment_filter` 与 `dict_lang` 开关默认值并消歧（避免 `rime_ice.schema.yaml` 默认 `dict_lang: reset: 1` 为中译日时界面误显为「中→英」）；存在 `rime_ice.custom.yaml` 时仍以用户补丁覆盖为准。
+* 🛠️ **完善无 `*.custom.yaml` 时的基础方案开关默认状态读取**：
+  - `get_schema_toggles_and_fuzzy` 与 `get_full_config` 现完整从基础 `*.schema.yaml` 读取 `dict_comment_filter` / `dict_lang`（修复雾凇修改版重装后默认 `dict_lang: reset: 1` 为中译日时界面误显为「中→英」）、`user_predict_mode`（万象预测开关组）、`tone_hint`（万象注音）、`dict_comment` 及 `grammar`（语言模型与搭配长度参数）；存在 `*.custom.yaml` 时仍以用户补丁覆盖为准。
+* 📚 **修复直接编辑保存 `custom_phrase.dict.yaml` 丢失 YAML 头部的问题**：
+  - `save_custom_phrases` 在写入 `.dict.yaml` 文件时自动保留标准 Rime 词典头部（`--- / name / version / sort / use_preset_vocabulary / ...`），确保单独使用 `custom_phrase.dict.yaml` 或从 `custom_phrase.txt` 同步转换均可正常部署调用。
 * 🛡️ **为 `WeaselServer.exe /q` 退出增加 2 秒超时保护**（合入 PR #11，感谢 `@ParadoxRin`）：
   - 将 `stop_weasel_server()` 中的阻塞式 `quit_cmd.status()` 替换为 `spawn()` + `try_wait()` 轮询并设置 2 秒超时，超时后主动终止进程，避免权限不一致或 IPC 无响应时永久挂起。
 

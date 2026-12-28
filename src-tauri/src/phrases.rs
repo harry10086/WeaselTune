@@ -266,14 +266,27 @@ pub fn save_custom_phrases(
     let p = Path::new(user_dir).join(&file_name);
 
     let mut out = String::new();
-    out.push_str(&format!("# Rime table: {}\n", file_name));
-    out.push_str("# 编码规范: 词条<Tab>编码<Tab>权重\n");
-    if file_name.contains("double") {
-        out.push_str("# 适用范围: 双拼方案专用（小鹤双拼、自然码、微软双拼等两键编码方案）\n");
+    if file_name.ends_with(".dict.yaml") {
+        let dict_name = file_name.trim_end_matches(".dict.yaml");
+        out.push_str("# Rime dictionary\n");
+        out.push_str("# encoding: utf-8\n");
+        out.push_str("# 本文件由 WeaselTune 自动生成并安全维护\n");
+        out.push_str("---\n");
+        out.push_str(&format!("name: {}\n", dict_name));
+        out.push_str("version: \"LTS\"\n");
+        out.push_str("sort: by_weight\n");
+        out.push_str("use_preset_vocabulary: false\n");
+        out.push_str("...\n");
     } else {
-        out.push_str("# 适用范围: 全拼方案专用（标准汉语全拼）\n");
+        out.push_str(&format!("# Rime table: {}\n", file_name));
+        out.push_str("# 编码规范: 词条<Tab>编码<Tab>权重\n");
+        if file_name.contains("double") {
+            out.push_str("# 适用范围: 双拼方案专用（小鹤双拼、自然码、微软双拼等两键编码方案）\n");
+        } else {
+            out.push_str("# 适用范围: 全拼方案专用（标准汉语全拼）\n");
+        }
+        out.push_str("# 本文件由 WeaselTune 自动生成并安全维护\n\n");
     }
-    out.push_str("# 本文件由 WeaselTune 自动生成并安全维护\n\n");
 
     for item in items {
         if item.text.trim().is_empty() || item.code.trim().is_empty() {

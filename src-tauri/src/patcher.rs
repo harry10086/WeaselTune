@@ -4695,6 +4695,22 @@ pub fn get_schema_toggles_and_fuzzy(user_dir: &str, schema_id: &str) -> SchemaSt
                 if let Some(b) = detect_switch_reset(&val, "super_tips") { toggles.super_tips = b; }
                 if let Some(b) = detect_switch_reset(&val, "charset_filter") { toggles.charset_filter = b; }
                 if let Some(b) = detect_switch_reset(&val, "abbrev") { toggles.abbrev = b; }
+                if let Some(m) = detect_user_predict_mode(&val, user_dir, schema_id) { toggles.user_predict_mode = m; }
+                if let Some(b) = detect_switch_reset(&val, "tone_hint") { toggles.spelling_hints = b; }
+                if let Some(b) = detect_switch_reset(&val, "dict_comment") { toggles.dict_comment = b; }
+                if let Some(lang) = val.get("grammar").and_then(|g| g.get("language")).and_then(|v| v.as_str()) {
+                    let trimmed = lang.trim();
+                    if !trimmed.is_empty() && trimmed != "~" && trimmed != "null" {
+                        toggles.enable_grammar = true;
+                        toggles.grammar_model = trimmed.to_string();
+                        if let Some(max_l) = val.get("grammar").and_then(|g| g.get("collocation_max_length")).and_then(|v| v.as_u64()) {
+                            toggles.grammar_collocation_max_length = max_l as u32;
+                        }
+                        if let Some(min_l) = val.get("grammar").and_then(|g| g.get("collocation_min_length")).and_then(|v| v.as_u64()) {
+                            toggles.grammar_collocation_min_length = min_l as u32;
+                        }
+                    }
+                }
                 if let Some(dc) = val.get("dict_comment_filter") {
                     if let Some(b) = dc.get("enable_chinese_to_english").and_then(|v| v.as_bool()) {
                         toggles.dict_comment_chinese_to_english = b;
@@ -5343,6 +5359,8 @@ pub fn load_unified_config(user_dir: &str) -> UnifiedFullConfig {
                     if let Some(b) = detect_switch_reset(&val, "super_tips") { rime_ice_toggles.super_tips = b; }
                     if let Some(b) = detect_switch_reset(&val, "charset_filter") { rime_ice_toggles.charset_filter = b; }
                     if let Some(b) = detect_switch_reset(&val, "abbrev") { rime_ice_toggles.abbrev = b; }
+                    if let Some(m) = detect_user_predict_mode(&val, user_dir, sid) { rime_ice_toggles.user_predict_mode = m; }
+                    if let Some(b) = detect_switch_reset(&val, "tone_hint") { rime_ice_toggles.spelling_hints = b; }
                     if !sid.starts_with("wanxiang") {
                         if let Some(b) = detect_spelling_hints_from_val(&val) { rime_ice_toggles.spelling_hints = b; }
                     }
