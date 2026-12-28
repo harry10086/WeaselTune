@@ -4,6 +4,20 @@
 
 ---
 
+## [v0.4.1] - 2026-12-28
+
+* ✨ **新增 7 项万象底层输入特性开关**（合入 PR #12，感谢 `@ParadoxRin`）：
+  - 中文拼音字母补全联想（`translator/enable_completion`）；
+  - 英文 / 混输前缀联想（`wanxiang_english/enable_completion` + `wanxiang_mixedcode/enable_completion`）；
+  - 中英混输自动加空格（`wanxiang_english/english_spacing`：智能默认 / 关闭 / 前加 / 后加）；
+  - 斜杠 `/` 符号表与特殊指令开关；
+  - `Ctrl + 1~0` 局部上屏开关（避免与浏览器/IDE 切换标签冲突）；
+  - 无感自动造词开关（`translator/core_word_length` + `add_user_dict/enable_auto_phrase`）；
+  - 网址 / 邮箱直通识别开关（`recognizer/patterns/url & email`）。
+* 🛠️ **优化自定义短语页面状态显示与万象说明**：
+  - 修复 `PhrasesView` 在异步加载完成前或仅存在 `custom_phrase.dict.yaml` 时误显示 **`(未创建)`** 的问题，并监听短语数量变化实时刷新统计；
+  - 为万象拼音补充专属提示：全拼与 `/zrm`、`/flypy` 等双拼模式统一共用 `custom_phrase.dict.yaml`（保存 `custom_phrase.txt` 时自动同步生成），不使用 `custom_phrase_double.txt`。
+
 ## [v0.4.0] - 2026-12-28
 
 * 🛠️ **完善无 `*.custom.yaml` 时的基础方案开关默认状态读取**：

@@ -71,7 +71,7 @@ export const PhrasesView: React.FC<PhrasesViewProps> = ({
 
   useEffect(() => {
     refreshFileStatuses();
-  }, [userDir, activeSchemaId, selectedFile]);
+  }, [userDir, activeSchemaId, selectedFile, initialPhrases.length]);
 
   // 切换短语文件
   const handleSwitchFile = async (targetFile: string) => {
@@ -202,7 +202,9 @@ export const PhrasesView: React.FC<PhrasesViewProps> = ({
             </div>
             <div style={{ fontSize: '13px', color: 'var(--text-muted)', marginTop: '4px' }}>
               当前主方案为【<strong style={{ color: 'var(--text-main)' }}>{activeSchemaName || activeSchemaId || '拼音'}</strong>】，
-              {isDoublePinyin ? (
+              {(activeSchemaId || '').toLowerCase().includes('wanxiang') ? (
+                <>万象拼音（含全拼与 <span className="mono">/zrm</span>、<span className="mono">/flypy</span> 等双拼）统一使用 <span className="mono" style={{ color: '#fbbf24', fontWeight: 600 }}>custom_phrase.dict.yaml</span>（保存 <span className="mono">custom_phrase.txt</span> 时自动同步生成），不使用 <span className="mono">custom_phrase_double.txt</span>。</>
+              ) : isDoublePinyin ? (
                 <>Rime 规范要求双拼方案使用 <span className="mono" style={{ color: '#38bdf8', fontWeight: 600 }}>custom_phrase_double.txt</span>（避免两键编码冲突），已智能选定该文件。</>
               ) : (
                 <>全拼方案标准使用 <span className="mono" style={{ color: '#fbbf24', fontWeight: 600 }}>custom_phrase.txt</span>，已智能选定该文件。</>
@@ -214,6 +216,20 @@ export const PhrasesView: React.FC<PhrasesViewProps> = ({
           {(() => {
             const singleStats = phraseFiles.find(f => f.file_name === 'custom_phrase.txt');
             const doubleStats = phraseFiles.find(f => f.file_name === 'custom_phrase_double.txt');
+            const dictStats = phraseFiles.find(f => f.file_name === 'custom_phrase.dict.yaml');
+            const loaded = phraseFiles.length > 0;
+            const singleLabel = !loaded
+              ? ''
+              : singleStats?.exists
+                ? ` (${singleStats.phrase_count} 条)`
+                : dictStats?.exists
+                  ? ` (${dictStats.phrase_count} 条 · dict.yaml)`
+                  : ' (未创建)';
+            const doubleLabel = !loaded
+              ? ''
+              : doubleStats?.exists
+                ? ` (${doubleStats.phrase_count} 条)`
+                : ' (未创建)';
             return (
               <div style={{ display: 'flex', gap: '10px', backgroundColor: 'var(--bg-tertiary)', padding: '5px', borderRadius: '10px', border: '1px solid var(--border)' }}>
                 <button
@@ -237,8 +253,7 @@ export const PhrasesView: React.FC<PhrasesViewProps> = ({
                 >
                   <FileText size={15} />
                   <span>
-                    全拼短语 (custom_phrase.txt)
-                    {singleStats?.exists ? ` (${singleStats.phrase_count} 条)` : ' (未创建)'}
+                    全拼短语 (custom_phrase.txt){singleLabel}
                   </span>
                   {!isDoublePinyin && (
                     <span style={{ fontSize: '10px', padding: '1px 5px', borderRadius: '4px', backgroundColor: selectedFile === 'custom_phrase.txt' ? 'rgba(255,255,255,0.25)' : 'rgba(52, 211, 153, 0.2)', color: selectedFile === 'custom_phrase.txt' ? '#ffffff' : '#34d399' }}>
@@ -268,8 +283,7 @@ export const PhrasesView: React.FC<PhrasesViewProps> = ({
                 >
                   <Zap size={15} />
                   <span>
-                    双拼短语 (custom_phrase_double.txt)
-                    {doubleStats?.exists ? ` (${doubleStats.phrase_count} 条)` : ' (未创建)'}
+                    双拼短语 (custom_phrase_double.txt){doubleLabel}
                   </span>
                   {isDoublePinyin && (
                     <span style={{ fontSize: '10px', padding: '1px 5px', borderRadius: '4px', backgroundColor: selectedFile === 'custom_phrase_double.txt' ? 'rgba(255,255,255,0.25)' : 'rgba(56, 189, 248, 0.25)', color: selectedFile === 'custom_phrase_double.txt' ? '#ffffff' : '#38bdf8' }}>
