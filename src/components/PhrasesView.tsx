@@ -69,6 +69,32 @@ export const PhrasesView: React.FC<PhrasesViewProps> = ({
     }
   };
 
+  // 从磁盘重新加载指定/当前短语文件及状态汇总（防止外部覆盖文件后编辑区仍显示旧缓存）
+  const reloadFromDisk = async (targetFile?: string) => {
+    if (!userDir) return;
+    setFileLoading(true);
+    try {
+      const fileToRead = targetFile || selectedFile || currentFileName || recommendedFile;
+      const [newItems, , resolvedFile] = await invoke<[CustomPhraseItem[], string[], string]>('get_custom_phrases', {
+        userDir,
+        fileName: fileToRead,
+        schemaId: activeSchemaId || null,
+      });
+      setSelectedFile(resolvedFile);
+      setItems(newItems);
+      onPhrasesChange?.(newItems);
+      await refreshFileStatuses();
+    } catch (err) {
+      console.error('从磁盘刷新短语文件失败:', err);
+    } finally {
+      setFileLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    reloadFromDisk(currentFileName || recommendedFile);
+  }, [userDir, activeSchemaId]);
+
   useEffect(() => {
     refreshFileStatuses();
   }, [userDir, activeSchemaId, selectedFile, initialPhrases.length]);
@@ -318,6 +344,28 @@ export const PhrasesView: React.FC<PhrasesViewProps> = ({
           <div style={{ display: 'flex', gap: '10px', flexWrap: 'wrap', alignItems: 'center' }}>
             {userDir && (
               <>
+                <button
+                  type="button"
+                  onClick={() => reloadFromDisk(selectedFile)}
+                  disabled={fileLoading}
+                  title={`从磁盘重新加载 ${selectedFile}（外部修改或覆盖文件后点击刷新）`}
+                  style={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    gap: '6px',
+                    padding: '8px 12px',
+                    borderRadius: '8px',
+                    backgroundColor: 'var(--bg-tertiary)',
+                    border: '1px solid var(--border)',
+                    color: 'var(--text-main)',
+                    fontSize: '12px',
+                    fontWeight: 600,
+                    cursor: fileLoading ? 'not-allowed' : 'pointer',
+                    opacity: fileLoading ? 0.65 : 1,
+                  }}
+                >
+                  <RotateCw size={14} color="#34d399" className={fileLoading ? 'spin' : undefined} /> 从磁盘刷新
+                </button>
                 <button
                   type="button"
                   onClick={handleOpenFolder}
