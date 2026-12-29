@@ -2125,11 +2125,11 @@ export const RimeIceView: React.FC<RimeIceViewProps> = ({
                       color: toggles.charset_filter ? '#38bdf8' : 'var(--text-dim)',
                     }}
                   >
-                    当前: {toggles.charset_filter ? '全字集 (大字表)' : '8105 通规常用 (小字集)'}
+                    当前: {toggles.charset_filter ? '8105 通规常用 (小字集)' : '全字集 (大字表)'}
                   </span>
                 </div>
                 <div style={{ fontSize: '12px', color: 'var(--text-dim)' }}>
-                  开：开启全字集检索生僻汉字（支持 Ctrl+G 实时切换）/ 关：仅限 8105 通用规范字
+                  开：开启字符集过滤，仅限 8105 通用规范字（支持 Ctrl+G 实时切换）/ 关：不过滤，全字集检索生僻汉字
                 </div>
               </div>
               <label className="toggle-switch" style={{ flexShrink: 0 }}>
