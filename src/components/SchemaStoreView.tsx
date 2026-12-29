@@ -746,6 +746,7 @@ export const SchemaStoreView: React.FC<SchemaStoreViewProps> = ({
             : '正在下载...';
     }
 
+    const isUntrackedLocal = !isDict && item.detected_locally && !item.installed_version;
     const shouldCheckFirst = isSelectedInstalled && !itemHasUpdate;
 
     return (
@@ -897,16 +898,20 @@ export const SchemaStoreView: React.FC<SchemaStoreViewProps> = ({
                 type="button"
                 disabled={Boolean(installingId || uninstallingId || checkingItemId)}
                 onClick={() => handleInstallOrUpdate(item)}
-                title="强制重新下载并覆盖当前文件"
+                title={
+                  isUntrackedLocal
+                    ? '下载最新完整包覆盖并写入版本追踪记录（会自动保留 *.custom.yaml 与 custom_phrase.txt）'
+                    : '强制重新下载并覆盖当前文件'
+                }
                 style={{
                   display: 'inline-flex',
                   alignItems: 'center',
                   gap: '4px',
                   padding: '8px 10px',
                   borderRadius: '8px',
-                  border: '1px solid var(--border)',
-                  backgroundColor: 'var(--bg-tertiary)',
-                  color: 'var(--text-muted)',
+                  border: isUntrackedLocal ? '1px solid var(--border-accent)' : '1px solid var(--border)',
+                  backgroundColor: isUntrackedLocal ? 'var(--accent-glow)' : 'var(--bg-tertiary)',
+                  color: isUntrackedLocal ? 'var(--accent)' : 'var(--text-muted)',
                   fontSize: '12px',
                   fontWeight: 600,
                   cursor: installingId || uninstallingId || checkingItemId ? 'not-allowed' : 'pointer',
@@ -914,7 +919,7 @@ export const SchemaStoreView: React.FC<SchemaStoreViewProps> = ({
                 }}
               >
                 <Download size={13} />
-                <span>重装</span>
+                <span>{isUntrackedLocal ? '纳入追踪并更新' : '重装'}</span>
               </button>
             )}
 
@@ -1021,7 +1026,7 @@ export const SchemaStoreView: React.FC<SchemaStoreViewProps> = ({
                       item.installed_variant && isWanxiang ? ` (${item.installed_variant})` : ''
                     }`
                   : item.detected_locally
-                    ? '已检测到本地文件（点击更新纳入追踪）'
+                    ? '已检测到本地文件（未记录版本，可点击「纳入追踪并更新」）'
                     : '尚未安装'}
               </strong>
             </span>
