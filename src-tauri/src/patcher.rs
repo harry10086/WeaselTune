@@ -205,6 +205,12 @@ pub struct KeyBindingsConfig {
     pub good_old_caps_lock: bool,
     #[serde(default = "default_switcher_hotkeys")]
     pub switcher_hotkeys: Vec<String>,
+    // 每个方案的自定义左键。None 表示已有其他绑定，不能覆盖。
+    #[serde(default)]
+    pub left_by_syllable: std::collections::BTreeMap<String, Option<bool>>,
+    // 保存时只应用这次操作过的开关，其他按键以磁盘上的最新值为准。
+    #[serde(default, skip_serializing)]
+    pub left_by_syllable_changes: std::collections::BTreeMap<String, bool>,
 }
 
 impl Default for KeyBindingsConfig {
@@ -218,6 +224,8 @@ impl Default for KeyBindingsConfig {
             control_r: "noop".to_string(),
             good_old_caps_lock: true,
             switcher_hotkeys: default_switcher_hotkeys(),
+            left_by_syllable: Default::default(),
+            left_by_syllable_changes: Default::default(),
         }
     }
 }
@@ -498,6 +506,61 @@ fn append_wanxiang_engine_toggles_yaml(wx_yaml: &mut String, toggles: &RimeIceTo
         wx_yaml.push_str("  \"recognizer/patterns/url\": \"\"\n");
         wx_yaml.push_str("  \"recognizer/patterns/email\": \"\"\n");
     }
+}
+
+const NAVIGATOR_LEFT: &str = "navigator/bindings/Left";
+const LEFT_BY_SYLLABLE: &str = "left_by_syllable";
+
+// 常规保存会重建整个 patch。保留当前文件自己的 navigator，避免覆盖别的方案或按键。
+fn navigator_patch(path: &Path) -> Result<serde_yaml::Mapping, String> {
+    let raw = match fs::read_to_string(path) {
+        Ok(raw) => raw,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Default::default()),
+        Err(e) => return Err(format!("读取 {} 失败: {e}", path.display())),
+    };
+    let root: serde_yaml::Value = serde_yaml::from_str(&raw)
+        .map_err(|e| format!("无法读取 {} 中的按键配置: {e}", path.display()))?;
+    let mut keys = root.get("patch").and_then(|p| p.as_mapping()).cloned().unwrap_or_default();
+    keys.retain(|key, _| key.as_str().is_some_and(|s| s == "navigator" || s.starts_with("navigator/")));
+    Ok(keys)
+}
+
+// 在副本上取出按音节左移的覆盖项，兼容扁平、嵌套和混合路径。
+// 其他动作或相互冲突的写法返回 None，保留原补丁，不交给开关管理。
+fn take_syllable_binding(patch: &mut serde_yaml::Mapping, path: &str) -> Option<bool> {
+    if ["/+", "/="].iter().any(|suffix| patch.contains_key(format!("{path}{suffix}").as_str())) {
+        return None;
+    }
+    let mut found = match patch.shift_remove(path) {
+        Some(value) if value.as_str() == Some(LEFT_BY_SYLLABLE) => true,
+        Some(_) => return None,
+        None => false,
+    };
+    for (i, _) in path.match_indices('/') {
+        let prefix = &path[..i];
+        // Rime 合并或替换节点时也能指定 Left，不能再追加冲突的扁平键。
+        for suffix in ["/+", "/="] {
+            if let Some(value) = patch.get(format!("{prefix}{suffix}").as_str()) {
+                let mut nested = value.as_mapping()?.clone();
+                if take_syllable_binding(&mut nested, &path[i + 1..])? {
+                    return None;
+                }
+            }
+        }
+        if let Some(value) = patch.get_mut(prefix) {
+            let children = value.as_mapping_mut()?;
+            if take_syllable_binding(children, &path[i + 1..])? {
+                if found {
+                    return None;
+                }
+                found = true;
+                if children.is_empty() {
+                    patch.shift_remove(prefix);
+                }
+            }
+        }
+    }
+    Some(found)
 }
 
 fn lookup_yaml_flat_or_path<'a>(
@@ -5351,6 +5414,15 @@ pub fn load_unified_config(user_dir: &str) -> UnifiedFullConfig {
 
     // 2. 读取 default.custom.yaml 真实方案及按键
     let schemas = scan_actual_installed_schemas(user_dir);
+    for schema in &schemas {
+        let id = &schema.id;
+        if u_path.join(format!("{id}.schema.yaml")).is_file() {
+            let state = navigator_patch(&u_path.join(format!("{id}.custom.yaml")))
+                .ok()
+                .and_then(|mut nav| take_syllable_binding(&mut nav, NAVIGATOR_LEFT));
+            key_bindings.left_by_syllable.insert(id.clone(), state);
+        }
+    }
     let default_custom = u_path.join("default.custom.yaml");
     let mut has_custom_switcher_hotkeys = false;
     if default_custom.exists() {
@@ -6167,6 +6239,30 @@ pub fn save_unified_config(user_dir: &str, config: UnifiedFullConfig) -> Result<
         fs::create_dir_all(u_path).map_err(|e| e.to_string())?;
     }
 
+    // 先检查所有启用方案，避免遇到后一个方案的按键冲突时，前一个已被改写。
+    let mut navigation = std::collections::BTreeMap::new();
+    navigation.insert("default", navigator_patch(&u_path.join("default.custom.yaml"))?);
+    for schema in config.schemas.iter().filter(|s| s.enabled && !is_helper_schema_id(&s.id)) {
+        let id = schema.id.as_str();
+        let name = format!("{id}.custom.yaml");
+        let mut nav = navigator_patch(&u_path.join(&name))?;
+        if let Some(&enabled) = config.key_bindings.left_by_syllable_changes.get(id) {
+            if !u_path.join(format!("{id}.schema.yaml")).is_file() {
+                return Err(format!("找不到 {id}.schema.yaml，请重新加载配置"));
+            }
+            let mut without_left = nav.clone();
+            match take_syllable_binding(&mut without_left, NAVIGATOR_LEFT) {
+                Some(false) if enabled => {
+                    nav.insert(NAVIGATOR_LEFT.into(), LEFT_BY_SYLLABLE.into());
+                }
+                Some(true) if !enabled => nav = without_left,
+                None => return Err(format!("{name} 的左键绑定已更改，请重新加载配置")),
+                _ => {}
+            }
+        }
+        navigation.insert(id, nav);
+    }
+
     // 1. 保存 weasel.custom.yaml
     save_weasel_config(user_dir, &config)?;
 
@@ -6280,9 +6376,29 @@ pub fn save_unified_config(user_dir: &str, config: UnifiedFullConfig) -> Result<
     }
     default_yaml.push_str(&custom_punct_yaml_block);
 
-    validate_yaml(&default_yaml, "default.custom.yaml")?;
-    fs::write(u_path.join("default.custom.yaml"), default_yaml)
-        .map_err(|e| format!("写入 default.custom.yaml 失败: {}", e))?;
+    let mut write_patch = |id: &str, mut yaml: String| -> Result<(), String> {
+        let name = format!("{id}.custom.yaml");
+        let path = u_path.join(&name);
+        // 部分方案即使未启用也会生成补丁，其导航键原样保留，无法读取时跳过。
+        let nav = match navigation.remove(id) {
+            Some(nav) => nav,
+            None => match navigator_patch(&path) {
+                Ok(nav) => nav,
+                Err(_) => return Ok(()),
+            },
+        };
+        if !nav.is_empty() {
+            yaml.push('\n');
+            for line in serde_yaml::to_string(&nav).map_err(|e| e.to_string())?.lines() {
+                yaml.push_str("  ");
+                yaml.push_str(line);
+                yaml.push('\n');
+            }
+        }
+        validate_yaml(&yaml, &name)?;
+        fs::write(path, yaml).map_err(|e| format!("写入 {name} 失败: {e}"))
+    };
+    write_patch("default", default_yaml)?;
 
     // 3. 通用补丁片段准备：模糊音与翻页按键多选绑定
     let mut fuzzy_rules = Vec::new();
@@ -6618,9 +6734,7 @@ pub fn save_unified_config(user_dir: &str, config: UnifiedFullConfig) -> Result<
             ice_yaml.push_str("  \"translator/max_homophones\": ~\n");
         }
 
-        let custom_fname = format!("{}.custom.yaml", target_id);
-        let _ = validate_yaml(&ice_yaml, &custom_fname);
-        let _ = fs::write(u_path.join(&custom_fname), &ice_yaml);
+        write_patch(target_id, ice_yaml)?;
     }
 
     // B. 白霜拼音 (rime_frost / frost_pinyin 等所有白霜系方案)
@@ -6718,8 +6832,7 @@ pub fn save_unified_config(user_dir: &str, config: UnifiedFullConfig) -> Result<
                 frost_yaml.push_str("  \"translator/max_homophones\": ~\n");
             }
 
-            let _ = validate_yaml(&frost_yaml, &format!("{}.custom.yaml", frost_id));
-            let _ = fs::write(u_path.join(format!("{}.custom.yaml", frost_id)), &frost_yaml);
+            write_patch(frost_id, frost_yaml)?;
         }
     }
 
@@ -6813,8 +6926,7 @@ pub fn save_unified_config(user_dir: &str, config: UnifiedFullConfig) -> Result<
                 mint_yaml.push_str("  \"translator/max_homophones\": ~\n");
             }
 
-            let _ = validate_yaml(&mint_yaml, &format!("{}.custom.yaml", mint_id));
-            let _ = fs::write(u_path.join(format!("{}.custom.yaml", mint_id)), &mint_yaml);
+            write_patch(mint_id, mint_yaml)?;
         }
     }
 
@@ -7055,8 +7167,7 @@ pub fn save_unified_config(user_dir: &str, config: UnifiedFullConfig) -> Result<
                 wx_yaml.push_str("  \"translator/max_homophones\": ~\n");
             }
 
-            let _ = validate_yaml(&wx_yaml, &format!("{}.custom.yaml", wx_id));
-            let _ = fs::write(u_path.join(format!("{}.custom.yaml", wx_id)), &wx_yaml);
+            write_patch(wx_id, wx_yaml)?;
         }
     }
 
@@ -7104,8 +7215,7 @@ pub fn save_unified_config(user_dir: &str, config: UnifiedFullConfig) -> Result<
                 other_yaml.push_str(&shi_emoji_schema_block);
                 append_sorting_and_pin_patch(&mut other_yaml, &config.rime_ice_toggles, false, false);
 
-                let _ = validate_yaml(&other_yaml, &format!("{}.custom.yaml", s.id));
-                let _ = fs::write(u_path.join(format!("{}.custom.yaml", s.id)), &other_yaml);
+                write_patch(&s.id, other_yaml)?;
             }
         }
     }

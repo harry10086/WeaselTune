@@ -502,6 +502,18 @@ export function App() {
         autoDeploy,
         onlyWeasel,
       });
+      // 写入失败会抛错。若仅部署失败，补丁已写入，仍须更新开关的基准值。
+      const changes = config.key_bindings.left_by_syllable_changes;
+      if (!onlyWeasel && changes) {
+        setConfig((prev) => {
+          if (!prev || prev.key_bindings.left_by_syllable_changes !== changes) return prev;
+          const saved = { ...prev.key_bindings.left_by_syllable };
+          for (const { id, enabled } of config.schemas) {
+            if (enabled && changes[id] !== undefined) saved[id] = changes[id];
+          }
+          return { ...prev, key_bindings: { ...prev.key_bindings, left_by_syllable: saved, left_by_syllable_changes: undefined } };
+        });
+      }
       setLastDeployResult(res);
       showToast(res.message, res.success ? 'success' : 'error');
 
@@ -1267,6 +1279,7 @@ export function App() {
 
               {activeTab === 'keys' && config && (
                 <KeysView
+                  saving={saving || deploying}
                   keyBindings={config.key_bindings}
                   schemas={config.schemas}
                   customPunctRules={config.custom_punct_rules || []}

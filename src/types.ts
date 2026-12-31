@@ -107,6 +107,8 @@ export interface KeyBindingsConfig {
   control_r: string;
   good_old_caps_lock?: boolean;
   switcher_hotkeys?: string[]; // 方案选单切换快捷键, 如 ["Control+grave", "F4"]
+  left_by_syllable?: Record<string, boolean | null>; // 方案 ID → 左键按音节移动，null 保留自定义绑定
+  left_by_syllable_changes?: Record<string, boolean>;
 }
 
 export interface FuzzyPinyinConfig {
