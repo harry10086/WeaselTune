@@ -2002,6 +2002,78 @@ GPT模型\tgpt mo xing\t100
     }
 
     #[test]
+    fn test_left_by_syllable_roundtrip() {
+        use std::fs;
+        let dir = std::env::temp_dir().join(format!(
+            "weaseltune_left_{}",
+            std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()
+        ));
+        fs::create_dir(&dir).unwrap();
+        let user = dir.to_str().unwrap();
+        for id in ["rime_ice", "wanxiang", "rime_mint"] {
+            fs::write(dir.join(format!("{id}.schema.yaml")), format!(
+                "schema:\n  schema_id: {id}\nnavigator:\n  bindings:\n    Left: left_by_char_no_loop\n"
+            )).unwrap();
+        }
+        fs::write(dir.join("default.custom.yaml"),
+            "patch:\n  schema_list: [{schema: rime_ice}, {schema: wanxiang}]\n  navigator/bindings/Right: right_by_char\n").unwrap();
+        fs::write(dir.join("rime_ice.custom.yaml"),
+            "patch:\n  navigator/bindings/Shift+Left: left_by_syllable\n").unwrap();
+        fs::write(dir.join("wanxiang.custom.yaml"),
+            "patch:\n  navigator/bindings: {Left: noop, Right: right_by_char}\n").unwrap();
+        fs::write(dir.join("rime_mint.custom.yaml"),
+            "patch:\n  navigator/bindings/Left: left_by_syllable\n").unwrap();
+
+        let mut config = load_unified_config(user);
+        let keys = &config.key_bindings.left_by_syllable;
+        assert_eq!(keys["rime_ice"], Some(false));
+        assert_eq!(keys["wanxiang"], None);
+        config.key_bindings.left_by_syllable_changes.insert("rime_ice".into(), true);
+        save_unified_config(user, config).unwrap();
+
+        let patch = |id: &str| {
+            let text = fs::read_to_string(dir.join(format!("{id}.custom.yaml"))).unwrap();
+            serde_yaml::from_str::<serde_yaml::Value>(&text).unwrap()["patch"].clone()
+        };
+        let left = "navigator/bindings/Left";
+        assert_eq!(patch("rime_ice")[left], "left_by_syllable");
+        let mut reloaded = load_unified_config(user);
+        assert_eq!(reloaded.key_bindings.left_by_syllable["rime_ice"], Some(true));
+        reloaded.key_bindings.left_by_syllable_changes.insert("rime_ice".into(), false);
+        save_unified_config(user, reloaded).unwrap();
+
+        assert!(patch("rime_ice").get(left).is_none());
+        assert_eq!(patch("rime_ice")["navigator/bindings/Shift+Left"], "left_by_syllable");
+        assert_eq!(patch("default")["navigator/bindings/Right"], "right_by_char");
+        assert_eq!(patch("wanxiang")["navigator/bindings"]["Left"], "noop");
+        assert_eq!(patch("rime_mint")[left], "left_by_syllable");
+        let unchanged = load_unified_config(user);
+        assert_eq!(unchanged.key_bindings.left_by_syllable["rime_ice"], Some(false));
+
+        // 加载后另行编辑的导航键，不应因保存其他选项而丢失。
+        fs::write(dir.join("rime_ice.custom.yaml"),
+            "patch:\n  navigator/bindings/Left: left_by_syllable\n").unwrap();
+        fs::write(dir.join("wanxiang.custom.yaml"),
+            "patch:\n  navigator/bindings/+: {Left: noop}\n").unwrap();
+        save_unified_config(user, unchanged).unwrap();
+        assert_eq!(patch("rime_ice")[left], "left_by_syllable");
+        assert_eq!(patch("wanxiang")["navigator/bindings/+"]["Left"], "noop");
+        assert_eq!(load_unified_config(user).key_bindings.left_by_syllable["wanxiang"], None);
+
+        // 另一方案在保存前被改成替换语法，不应部分写入这批变更。
+        let mut pending = load_unified_config(user);
+        pending.key_bindings.left_by_syllable_changes.insert("rime_ice".into(), false);
+        pending.key_bindings.left_by_syllable_changes.insert("wanxiang".into(), true);
+        fs::write(dir.join("wanxiang.custom.yaml"),
+            "patch:\n  navigator/bindings/Left/=: noop\n").unwrap();
+        assert!(save_unified_config(user, pending).is_err());
+        assert_eq!(patch("rime_ice")[left], "left_by_syllable");
+        assert_eq!(patch("wanxiang")["navigator/bindings/Left/="], "noop");
+        assert_eq!(load_unified_config(user).key_bindings.left_by_syllable["wanxiang"], None);
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
     fn test_unchecked_paging_keys_removed_from_key_binder() {
         let temp_dir = std::env::temp_dir().join(format!(
             "weaseltune_test_paging_keys_{}",

@@ -1,11 +1,12 @@
 import React, { useState, useRef, useEffect } from 'react';
 import { KeyBindingsConfig, SchemaItem, CustomPunctRule } from '../types';
 import { CustomPunctCard } from './CustomPunctCard';
-import { Keyboard, ArrowUpDown, Check, SlidersHorizontal, X, Radio } from 'lucide-react';
+import { Keyboard, ArrowLeft, ArrowUpDown, Check, SlidersHorizontal, X, Radio } from 'lucide-react';
 
 interface KeysViewProps {
   keyBindings: KeyBindingsConfig;
   schemas: SchemaItem[];
+  saving?: boolean;
   customPunctRules?: CustomPunctRule[];
   onKeyBindingsChange: (kb: KeyBindingsConfig) => void;
   onSchemasChange: (schemas: SchemaItem[]) => void;
@@ -14,6 +15,8 @@ interface KeysViewProps {
 
 export const KeysView: React.FC<KeysViewProps> = ({
   keyBindings,
+  schemas,
+  saving = false,
   customPunctRules = [],
   onKeyBindingsChange,
   onCustomPunctRulesChange,
@@ -164,6 +167,14 @@ export const KeysView: React.FC<KeysViewProps> = ({
     { value: 'noop', label: '无动作 (noop)' },
   ];
 
+  const cursorSchemas = schemas.filter((s) => s.enabled && keyBindings.left_by_syllable?.[s.id] !== undefined);
+  const setSyllableLeft = (id: string, checked: boolean) => {
+    const changes = { ...keyBindings.left_by_syllable_changes };
+    if (checked === keyBindings.left_by_syllable?.[id]) delete changes[id];
+    else changes[id] = checked;
+    updateKb({ left_by_syllable_changes: changes });
+  };
+
   const pagePresets = [
     { id: 'comma_period', label: '，(逗号) / 。(句号)', desc: '右手主键盘常用翻页' },
     { id: 'minus_equal', label: '-(减号) / =(等号)', desc: '经典拼音习惯翻页' },
@@ -233,6 +244,34 @@ export const KeysView: React.FC<KeysViewProps> = ({
           })}
         </div>
       </div>
+
+      {cursorSchemas.length > 0 && (
+        <section className="glass-panel" style={{ padding: '24px', borderRadius: '16px' }}>
+          <h3 style={{ display: 'flex', alignItems: 'center', gap: '10px', fontSize: '17px', color: 'var(--text-main)' }}>
+            <ArrowLeft size={20} color="#38bdf8" aria-hidden="true" />
+            左方向键按音节移动拼音光标
+          </h3>
+          <p style={{ fontSize: '13px', color: 'var(--text-muted)', margin: '8px 0 14px' }}>
+            输入 nihao 后按一次 ←，光标移到 ni 和 hao 之间。在开头再按会循环。取消勾选后沿用方案原有设置。
+          </p>
+          {cursorSchemas.map(({ id, name }) => {
+            const value = keyBindings.left_by_syllable_changes?.[id] ?? keyBindings.left_by_syllable?.[id];
+            return (
+              <label key={id} style={{ display: 'flex', gap: '10px', alignItems: 'center', padding: '8px 0', cursor: saving || value === null ? 'default' : 'pointer' }}>
+                <input
+                  type="checkbox"
+                  style={{ width: '18px', height: '18px', accentColor: 'var(--accent)', flexShrink: 0 }}
+                  aria-label={`${name}：左方向键按音节移动`}
+                  disabled={saving || value === null}
+                  checked={value === true}
+                  onChange={(e) => setSyllableLeft(id, e.target.checked)}
+                />
+                <span>{name}{value === null && '（请检查方案补丁，已有的左键绑定会保留）'}</span>
+              </label>
+            );
+          })}
+        </section>
+      )}
 
       {/* 中英文切换键行为 */}
       <div className="glass-panel" style={{ padding: '24px', borderRadius: '16px' }}>
